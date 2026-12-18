@@ -149,29 +149,52 @@
   }
 
   /* ---------- login (Google + email code) ---------- */
-  const LOGIN = { step: 'google', challengeId: '', sentTo: '', resendAt: 0, error: '', busy: false, idToken: '' };
+  const LOGIN = { step: 'google', challengeId: '', sentTo: '', resendAt: 0, error: '', busy: false, idToken: '', shown: '', timer: 0 };
   const gate = () => document.getElementById('gate');
   function showBoot(text, retry) {
     document.body.classList.add('locked');
     gate().innerHTML = `<div class="gate-card"><span class="brand-mark big">H</span><h1>Support Sale Hani</h1><p>${esc(text)}</p>${retry ? '<button class="btn primary" data-act="retry">Thử lại</button>' : ''}</div>`;
   }
+  const resendWait = () => Math.max(0, Math.ceil((LOGIN.resendAt - Date.now()) / 1000));
+  /** Countdown on the "Gửi lại mã" button only: never re-render the form, so the code being typed or
+   *  pasted from Mail keeps its value and the keyboard/focus stays put. */
+  function tickResend() {
+    clearInterval(LOGIN.timer); LOGIN.timer = 0;
+    const paint = () => {
+      const b = document.querySelector('[data-act=resend]');
+      if (!b || LOGIN.step !== 'code') { clearInterval(LOGIN.timer); LOGIN.timer = 0; return; }
+      const w = resendWait();
+      b.disabled = w > 0 || LOGIN.busy; b.textContent = w ? `Gửi lại sau ${w}s` : 'Gửi lại mã';
+      if (!w) { clearInterval(LOGIN.timer); LOGIN.timer = 0; }
+    };
+    paint(); if (resendWait()) LOGIN.timer = setInterval(paint, 1000);
+  }
   function showLogin() {
     document.body.classList.add('locked');
     if (!CFG.apiUrl) return showBoot('Chưa cấu hình máy chủ (API_URL). Xem DEPLOYMENT trong README.');
     const L2 = LOGIN;
-    const wait = Math.max(0, Math.ceil((L2.resendAt - Date.now()) / 1000));
+    const wait = resendWait();
+    const old = document.getElementById('otp');
+    const typed = old ? old.value : '', hadFocus = old && document.activeElement === old;
     gate().innerHTML = `<div class="gate-card" role="dialog" aria-labelledby="gateTitle">
       <span class="brand-mark big">H</span><h1 id="gateTitle">Support Sale Hani</h1>
       ${L2.step === 'google' ? `<p>Đăng nhập bằng tài khoản Google được cấp quyền. Sau đó một mã xác minh sẽ được gửi về email.</p>
         <div id="gsiButton" class="gsi-slot"></div>${CFG.devLogin ? '<button class="btn" data-act="dev-google">Dev: đăng nhập thử</button>' : ''}`
       : `<p>Đã gửi mã 8 số đến <b>${esc(L2.sentTo)}</b>. Mã có hiệu lực 10 phút.</p>
-        <form id="codeForm" class="code-form" novalidate><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" pattern="\\d{8}" placeholder="••••••••" aria-label="Mã xác minh 8 số" required>
+        <form id="codeForm" class="code-form" novalidate><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="16" placeholder="••••••••" aria-label="Mã xác minh 8 số" required>
           <button class="btn primary" ${L2.busy ? 'disabled' : ''}>Xác minh</button></form>
         <div class="gate-links"><button class="btn ghost small" data-act="resend" ${wait ? 'disabled' : ''}>${wait ? `Gửi lại sau ${wait}s` : 'Gửi lại mã'}</button><button class="btn ghost small" data-act="login-restart">Đổi tài khoản</button></div>`}
       ${L2.busy ? '<p class="muted">Đang xử lý…</p>' : ''}${L2.error ? `<p class="gate-error" role="alert">${esc(L2.error)}</p>` : ''}
       <p class="gate-note">Phiên đăng nhập có hiệu lực 48 giờ, sau đó cần xác minh lại.</p></div>`;
-    if (L2.step === 'google') mountGoogle();
-    else { const i = document.getElementById('otp'); if (i) i.focus(); if (wait) setTimeout(() => { if (LOGIN.step === 'code') showLogin(); }, 1000); }
+    if (L2.step === 'google') { L2.shown = 'google'; mountGoogle(); return; }
+    const i = document.getElementById('otp');
+    if (i) {
+      i.value = typed;
+      // Focus only when the code screen first appears (or kept focus): not on every update.
+      if (L2.shown !== 'code' || hadFocus) i.focus({ preventScroll: true });
+    }
+    L2.shown = 'code';
+    tickResend();
   }
   function mountGoogle() {
     const draw = () => {
@@ -208,6 +231,8 @@
     } catch (e) {
       LOGIN.error = e.message;
       if (e.code === 'CODE_EXPIRED' || e.code === 'LOCKED') Object.assign(LOGIN, { step: 'google', challengeId: '' });
+      const o = document.getElementById('otp'); if (o) o.value = '';  // wrong code: start again, focused
+      LOGIN.shown = '';
     }
     LOGIN.busy = false; showLogin();
   }
@@ -711,6 +736,12 @@
       try { next = L.parseBackup(text); } catch (err) { return toast(err.message); }
       confirmModal('Nhập dữ liệu?', `File có ${next.products.length} sản phẩm, ${next.customers.length} khách, ${next.orders.length} đơn. Dữ liệu hiện tại sẽ bị thay thế.`, 'Nhập', () => { closeModal(); persist(next, 'Đã nhập dữ liệu'); });
     });
+  });
+  document.addEventListener('input', (e) => {
+    if (e.target.id !== 'otp' || LOGIN.busy) return;
+    const digits = e.target.value.replace(/\D/g, '').slice(0, 8);
+    if (digits !== e.target.value) e.target.value = digits;
+    if (digits.length === 8) verifyLogin(digits);
   });
   document.addEventListener('submit', (e) => {
     if (e.target.id === 'chatForm') { e.preventDefault(); return sendChat($('#chatInput').value); }

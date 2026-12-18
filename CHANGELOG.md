@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 (2026-12-19)
+- Fix: the code screen re-rendered every second during the resend countdown, wiping the typed code and
+  re-focusing the input (keyboard/Mail autofill jumping on phones). Only the resend button updates now.
+- The code is checked automatically once 8 digits are typed or pasted (spaces allowed); a wrong code clears the box.
+
 ## 0.3.0 (2026-12-18)
 - Chatbot runs on free tiers: Gemini (Google Search grounding for sources) first, Groq fallback; OpenAI only if
   the owner adds a paid key. Provider shown under each reply.
