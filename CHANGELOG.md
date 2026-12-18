@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 (2026-12-18)
+- Chatbot runs on free tiers: Gemini (Google Search grounding for sources) first, Groq fallback; OpenAI only if
+  the owner adds a paid key. Provider shown under each reply.
+
 ## 0.2.0 (2026-12-18)
 - **Trợ lý AI** (chatbot) as the home page: answers from the shop's products, stock, orders and templates via the
   owner's OpenAI API key (Apps Script, `store:false`, daily cap); suggested prompts, copy button, per-tab history.

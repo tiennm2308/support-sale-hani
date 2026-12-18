@@ -274,7 +274,7 @@
     const msgs = UI.chat.map((m, i) => `
       <div class="bubble ${m.role}${m.error ? ' error' : ''}">
         <div class="bubble-text">${esc(m.text)}</div>
-        ${m.role === 'assistant' && !m.error ? sourcesHtml(m.sources) + `<div class="bubble-foot">${m.mode ? `<small>${esc(MODE_LABEL[m.mode] || m.mode)}</small>` : ''}<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button></div>` : ''}
+        ${m.role === 'assistant' && !m.error ? sourcesHtml(m.sources) + `<div class="bubble-foot">${m.mode ? `<small>${esc([MODE_LABEL[m.mode] || m.mode, m.provider].filter(Boolean).join(' · '))}</small>` : ''}<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button></div>` : ''}
         ${m.unsent ? '<small class="red">Chưa gửi được</small>' : ''}
       </div>`).join('');
     const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là trợ lý bán hàng của ${esc(S.settings.shopName)}.</b>

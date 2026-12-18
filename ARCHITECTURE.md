@@ -55,16 +55,21 @@ flowchart LR
 - **Bộ nhớ riêng từng tài khoản**: mỗi email đăng nhập có một file lịch sử riêng trong Drive
   (`support-sale-hani-chat-<hash>.json`, 200 tin gần nhất), tách khỏi file dữ liệu shop. Trợ lý dùng 19 tin gần nhất
   của chính tài khoản đó làm ngữ cảnh; tài khoản khác không đọc được (`chatHistory`, `chatClear` theo email của phiên).
-  Gọi OpenAI với `store: false`; dữ liệu API không dùng để huấn luyện và không liên quan bộ nhớ ChatGPT của ai.
+  Lịch sử không liên quan bộ nhớ ChatGPT/Gemini của ai. Lưu ý bản free tier của Gemini/Groq có thể dùng nội dung để
+  cải thiện dịch vụ; OpenAI (nếu dùng) gọi với `store: false`.
   File nằm trong Drive của chủ script (người deploy), nên về kỹ thuật chủ script mở được trong Drive.
-- **Tốc độ**: Instant (`reasoning.effort: minimal`, không tìm web, chỉ dữ liệu shop), Normal (`low`, có `web_search`),
-  Deep thinking (`high`, có `web_search`, trả lời dài hơn). Lựa chọn lưu trong `localStorage`.
+- **Tốc độ**: Instant (suy nghĩ tối thiểu, không tìm web, chỉ dữ liệu shop), Normal (suy nghĩ ít, có tìm web),
+  Deep thinking (suy nghĩ nhiều, có tìm web, trả lời dài hơn). Lựa chọn lưu trong `localStorage`.
 - **Có nguồn**: hướng dẫn bắt buộc ghi nguồn dữ liệu shop dạng `[Sản phẩm: …]`, `[Đơn: …]`, `[Khách: …]`;
   kiến thức ngoài shop phải từ tìm kiếm web, link nguồn (`url_citation`) hiện dưới câu trả lời (chỉ http/https).
   Thuật ngữ chuyên môn giữ nguyên, kèm giải nghĩa tiếng Việt trong ngoặc.
-- Apps Script kiểm tra phiên, độ dài, trần `CHAT_DAILY_LIMIT`; key chỉ nằm trong Script Properties.
+- **Mô hình** (thử lần lượt, cái nào có key): Gemini (Google AI Studio free tier; `gemini-3.5-flash` rồi
+  `gemini-2.5-flash`; Google Search grounding → `groundingChunks` thành nguồn; thinking theo tốc độ) → Groq
+  (free tier, `openai/gpt-oss-120b`, không tìm web) → OpenAI (trả phí, chỉ khi chủ thêm key). 429/5xx/lỗi thì sang cái
+  sau; tất cả lỗi thì báo `CHAT_BUSY` và không lưu lượt hỏi đó.
+- Apps Script kiểm tra phiên, độ dài, trần `CHAT_DAILY_LIMIT`; key chỉ nằm trong Script Properties (gửi qua header).
 - Bot không có công cụ nào ngoài tìm web: không sửa dữ liệu, không gửi tin. Tin nhắn khách và trang web là dữ liệu,
-  không phải lệnh. Test và `npm run dev` dùng OpenAI giả; không bao giờ gọi API thật.
+  không phải lệnh. Test và `npm run dev` dùng AI giả; không bao giờ gọi API thật.
 
 ## Build, deploy, test
 
