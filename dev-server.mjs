@@ -7,17 +7,19 @@ import {loadBackend} from './tests/gas-support.mjs';
 
 const PORT = Number(process.env.PORT || 8790);
 const DEV_TOKEN = 'dev-id-token-for-local-testing-only';
-// Fake chatbot: echoes what it received. The real OpenAI API is never called from the dev server.
-const fakeOpenAI = ({body}) => {
-  const last = body.input.at(-1).content[0].text;
-  const products = (body.instructions.match(/^- .*$/gm) || []).length;
+// Fake Gemini: echoes what it received. No real AI API is ever called from the dev server.
+const fakeGemini = ({url, body}) => {
+  const last = body.contents.at(-1).parts[0].text;
+  const sys = body.systemInstruction.parts[0].text;
+  const products = (sys.match(/^- .*$/gm) || []).length;
   const web = !!body.tools;
-  return {status: 200, body: {status: 'completed', output: [{type: 'message', content: [{type: 'output_text',
-    text: `[Trả lời giả từ dev server]\nBạn hỏi: “${last.slice(0, 200)}”\nreasoning (mức suy nghĩ): ${body.reasoning.effort} · web search (tìm web): ${web ? 'có' : 'không'} · nhớ ${body.input.length - 1} tin trước [Thống kê tháng]\nDữ liệu shop gửi kèm: ${products} dòng.`,
-    annotations: web ? [{type: 'url_citation', url: 'https://example.com/sample-source', title: 'Sample source (giả)'}] : []}]}]}};
+  const t = body.generationConfig.thinkingConfig;
+  return {status: 200, body: {candidates: [{finishReason: 'STOP', content: {parts: [{text:
+    `[Trả lời giả từ dev server · ${url.match(/models\/([^:]+)/)[1]}]\nBạn hỏi: “${last.slice(0, 200)}”\nthinking (mức suy nghĩ): ${t.thinkingLevel ?? t.thinkingBudget} · Google Search (tìm web): ${web ? 'có' : 'không'} · nhớ ${body.contents.length - 1} tin trước [Thống kê tháng]\nDữ liệu shop gửi kèm: ${products} dòng.`}]},
+    groundingMetadata: web ? {groundingChunks: [{web: {uri: 'https://example.com/sample-source', title: 'Sample source (giả)'}}]} : {}}]}};
 };
-const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clientId: 'dev-client', openai: fakeOpenAI});
-b.props.set('OPENAI_API_KEY', 'dev-fake-key');
+const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clientId: 'dev-client', llm: fakeGemini});
+b.props.set('GEMINI_API_KEY', 'dev-fake-key');
 b.tokens[DEV_TOKEN] = {iss: 'accounts.google.com', aud: 'dev-client', email: 'hani@example.com', email_verified: 'true', exp: '4102444800'};
 const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json'};
 const root = new URL('./web/', import.meta.url).pathname;

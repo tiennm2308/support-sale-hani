@@ -37,11 +37,13 @@ Không cần cài package nào (Node ≥ 20). Chỉ dùng dữ liệu mẫu (gi�
      - `ALLOWED_EMAILS` = các email được đăng nhập, cách nhau bằng dấu phẩy (ví dụ `a@gmail.com,b@gmail.com`).
        Xoá một email khỏi danh sách là phiên của email đó hết hiệu lực ngay.
      - `GOOGLE_CLIENT_ID` = OAuth client ID ở bước 2.
-     - `OPENAI_API_KEY` = API key OpenAI (platform.openai.com → API keys) để bật **Trợ lý AI**. Tính phí theo API,
-       tách biệt với gói ChatGPT Plus/Pro. Nên đặt hạn mức chi tiêu ở OpenAI Billing → Limits.
-     - Tuỳ chọn: `OPENAI_MODEL` (mặc định `gpt-5-mini`; phải là model có reasoning như họ GPT-5),
-       `CHAT_DAILY_LIMIT` (mặc định 150 lượt/ngày cho tất cả người dùng).
-     - Chế độ Normal và Deep thinking có tìm web: OpenAI tính thêm phí cho mỗi lần tìm. Instant không tìm web.
+     - `GEMINI_API_KEY` = key **miễn phí** của Google AI Studio (aistudio.google.com/apikey → Create API key;
+       không cần thẻ, không bật billing) để bật **Trợ lý AI**. Có Google Search kèm nguồn.
+     - Tuỳ chọn `GROQ_API_KEY` = key **miễn phí** của Groq (console.groq.com/keys), dự phòng khi Gemini hết lượt (không tìm web).
+     - Tuỳ chọn trả phí `OPENAI_API_KEY`: chỉ dùng khi hai cái trên đều hết lượt. Không đặt thì không bao giờ tốn tiền.
+     - Tuỳ chọn: `GEMINI_MODEL`, `GROQ_MODEL`, `OPENAI_MODEL`, `CHAT_DAILY_LIMIT` (mặc định 150 lượt/ngày cho tất cả).
+     - Lưu ý bản miễn phí: Google/Groq có thể dùng nội dung gửi lên để cải thiện dịch vụ. App không gửi số điện thoại,
+       địa chỉ hay ghi chú của khách, nhưng tên sản phẩm, giá, tên khách và câu hỏi thì có.
    - Deploy → New deployment → Web app: *Execute as: Me*, *Who has access: Anyone*. Cấp quyền (gửi mail, gọi tokeninfo và OpenAI, file Drive do app tạo).
    - Đã deploy trước đó: dán `Code.gs` mới rồi Deploy → Manage deployments → Edit → *New version* (URL giữ nguyên).
    - Chép URL `/exec`.

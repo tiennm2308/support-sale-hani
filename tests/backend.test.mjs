@@ -138,7 +138,7 @@ test('legacy ALLOWED_EMAIL still works', () => {
 
 function chatSetup(reply) {
   let now = Date.UTC(2099, 0, 10, 3, 0, 0);
-  const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clock: () => now, openai: reply || (({body}) => ({status: 200, body: {status: 'completed', output: [
+  const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clock: () => now, llm: reply, openai: (({body}) => ({status: 200, body: {status: 'completed', output: [
     {type: 'reasoning'}, {type: 'web_search_call', status: 'completed'},
     {type: 'message', content: [{type: 'output_text', text: 'Dạ shop còn hàng ạ [Sản phẩm: Sample A].', annotations: [
       {type: 'url_citation', url: 'https://example.com/guide', title: 'Guide'},
@@ -221,4 +221,60 @@ test('chat: daily cap across accounts; history trimmed to 20 turns of context', 
   assert.equal(b.openaiCalls.length, 12);
   b.tick(24 * H);
   assert.equal(b.call({op: 'chat', token: t, text: 'next day', mode: 'instant'}).ok, true);
+});
+
+const geminiOk = (text = 'Dạ còn hàng ạ [Sản phẩm: Sample A].') => ({status: 200, body: {candidates: [{finishReason: 'STOP',
+  content: {parts: [{text: 'thinking…', thought: true}, {text}]},
+  groundingMetadata: {groundingChunks: [{web: {uri: 'https://example.com/a', title: 'A'}}, {web: {uri: 'https://example.com/a', title: 'dup'}}, {web: {uri: 'ftp://bad', title: 'bad'}}]}}]}});
+
+test('free tier: Gemini first with Google Search grounding, thinking per mode, key in header not URL', () => {
+  const b = chatSetup(() => geminiOk());
+  const t = b.tokenFor('hani@example.com');
+  b.props.set('GEMINI_API_KEY', 'gm-test-key');
+  assert.equal(b.call({op: 'config'}).chat, true);
+  const r = b.call({op: 'chat', token: t, text: 'Còn hàng không?', mode: 'normal', context: 'Shop: Hani'});
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.reply.text, 'Dạ còn hàng ạ [Sản phẩm: Sample A].', 'thought parts are dropped');
+  assert.equal(r.reply.provider, 'Gemini');
+  assert.deepEqual(r.reply.sources, [{title: 'A', url: 'https://example.com/a'}]);
+  const call = b.llmCalls[0];
+  assert.match(call.url, /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.5-flash:generateContent$/);
+  assert.equal(call.headers['x-goog-api-key'], 'gm-test-key');
+  assert.ok(!call.url.includes('gm-test-key'));
+  assert.deepEqual(call.body.tools, [{google_search: {}}]);
+  assert.equal(call.body.generationConfig.thinkingConfig.thinkingLevel, 'low');
+  assert.match(call.body.systemInstruction.parts[0].text, /CÓ CƠ SỞ VÀ CÓ NGUỒN[\s\S]*Shop: Hani/);
+  b.call({op: 'chat', token: t, text: 'Nhanh', mode: 'instant'});
+  assert.equal(b.llmCalls[1].body.tools, undefined, 'Instant: no search');
+  assert.equal(b.llmCalls[1].body.generationConfig.thinkingConfig.thinkingLevel, 'minimal');
+  assert.deepEqual(b.llmCalls[1].body.contents.map((c) => c.role), ['user', 'model', 'user'], 'own history as context');
+  b.props.set('GEMINI_MODEL', 'gemini-2.5-flash');
+  b.call({op: 'chat', token: t, text: 'Sâu', mode: 'deep'});
+  assert.equal(b.llmCalls[2].body.generationConfig.thinkingConfig.thinkingBudget, 8192);
+});
+
+test('free tier: Gemini quota → next Gemini model → Groq; all down → friendly error, nothing saved', () => {
+  let geminiUp = false, groqUp = true;
+  const b = chatSetup((req) => {
+    if (req.url.includes('googleapis')) return geminiUp ? geminiOk() : {status: 429, body: {error: {message: 'quota'}}};
+    if (req.url.includes('groq')) return groqUp ? {status: 200, body: {choices: [{message: {content: 'Trả lời từ Groq'}}]}} : {status: 503, body: {}};
+    return {status: 500, body: {}};
+  });
+  const t = b.tokenFor('hani@example.com');
+  b.props.set('GEMINI_API_KEY', 'gm'); b.props.set('GROQ_API_KEY', 'gq');
+  const r = b.call({op: 'chat', token: t, text: 'Hỏi', mode: 'deep'});
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.reply.provider, 'Groq');
+  assert.deepEqual(b.llmCalls.map((c) => c.url.split('/')[2] + (c.url.match(/models\/([^:]+)/) || ['', ''])[1]),
+    ['generativelanguage.googleapis.comgemini-3.5-flash', 'generativelanguage.googleapis.comgemini-2.5-flash', 'api.groq.com']);
+  const g = b.llmCalls[2];
+  assert.equal(g.headers.Authorization, 'Bearer gq');
+  assert.equal(g.body.model, 'openai/gpt-oss-120b');
+  assert.equal(g.body.reasoning_effort, 'high');
+  assert.match(g.body.messages[0].content, /chưa xác minh/);
+  groqUp = false;
+  const down = b.call({op: 'chat', token: t, text: 'Hỏi lại', mode: 'normal'});
+  assert.equal(down.error, 'CHAT_BUSY');
+  assert.equal(b.call({op: 'chatHistory', token: t}).messages.length, 2, 'failed turn not stored');
+  assert.ok(!b.llmCalls.some((c) => c.url.includes('openai.com')), 'no paid API without its key');
 });

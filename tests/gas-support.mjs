@@ -5,10 +5,12 @@ import vm from 'node:vm';
 
 const signed = (buf) => [...buf].map((b) => (b > 127 ? b - 256 : b));
 
-// openai(request) → {status, body}: stands in for api.openai.com. Tests never reach the real API.
-export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test-client', tokens = {}, clock, openai} = {}) {
+// openai(request) / llm(request) → {status, body}: stand in for the AI APIs (Gemini, Groq, OpenAI).
+// request = {url, headers, body}. Tests and the dev server never reach a real AI API.
+const LLM_HOSTS = ['https://api.openai.com/', 'https://generativelanguage.googleapis.com/', 'https://api.groq.com/'];
+export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test-client', tokens = {}, clock, openai, llm} = {}) {
   const props = new Map([['ALLOWED_EMAILS', allowedEmail], ['GOOGLE_CLIENT_ID', clientId]]);
-  const openaiCalls = [];
+  const openaiCalls = [], llmCalls = [];
   const mail = [], files = new Map(), fetches = [];
   let fileSeq = 0, mailQuota = 100;
   const file = (id) => {
@@ -38,10 +40,11 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
     MailApp: {getRemainingDailyQuota: () => mailQuota, sendEmail: (m) => { mail.push(m); mailQuota--; }},
     UrlFetchApp: {fetch: (url, opts) => {
       fetches.push(url);
-      if (url === 'https://api.openai.com/v1/responses') {
-        const req = {headers: opts.headers, body: JSON.parse(opts.payload)};
-        openaiCalls.push(req);
-        const r = openai ? openai(req) : {status: 500, body: {}};
+      if (LLM_HOSTS.some((h) => url.startsWith(h))) {
+        const req = {url, headers: opts.headers, body: JSON.parse(opts.payload)};
+        llmCalls.push(req);
+        if (url === 'https://api.openai.com/v1/responses') openaiCalls.push(req);
+        const r = llm ? llm(req) : (openai && url.includes('openai.com')) ? openai(req) : {status: 500, body: {}};
         return {getResponseCode: () => r.status, getContentText: () => JSON.stringify(r.body)};
       }
       if (!url.startsWith('https://oauth2.googleapis.com/tokeninfo?')) throw new Error('Unexpected fetch ' + url);
@@ -64,5 +67,5 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
     return t;
   };
   const lastCode = () => { const m = mail[mail.length - 1]; return m && m.body.match(/: (\d{8})/)[1]; };
-  return {ctx, call, props, openaiCalls, mail, files, fetches, tokens, idToken, lastCode, setMailQuota: (n) => { mailQuota = n; }};
+  return {ctx, call, props, openaiCalls, llmCalls, mail, files, fetches, tokens, idToken, lastCode, setMailQuota: (n) => { mailQuota = n; }};
 }
