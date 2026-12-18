@@ -15,7 +15,7 @@
     ['deep', 'Deep thinking', 'Suy nghĩ kỹ, phân tích sâu; chậm hơn'],
   ];
   const savedMode = () => { try { const m = localStorage.getItem(CHAT_MODE); return MODES.some((x) => x[0] === m) ? m : 'normal'; } catch (e) { return 'normal'; } };
-  const UI = { tab: 'chat', chat: [], chatLoaded: false, chatDraft: '', chatBusy: false, chatUsage: '', chatMode: savedMode(), orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
+  const UI = { tab: 'chat', chat: [], chatLoaded: false, remember: false, memory: [], chatDraft: '', chatBusy: false, chatUsage: '', chatMode: savedMode(), orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
   const SYNC = { version: 0, dirty: false, saving: false, error: '', savedAt: '', timer: 0 };
 
   function persist(next, message) {
@@ -255,15 +255,16 @@
 
   /* ---------- chatbot ---------- */
   const CHAT_SUGGEST = [
-    'Hôm nay mình nên ưu tiên làm gì?',
-    'Soạn tin chào khách mới hỏi giá sản phẩm bán chạy nhất',
+    'Hôm nay mình cần làm gì? (việc đã hẹn, đơn, khách cần chăm sóc)',
+    'Đánh giá doanh số tháng này và đặt KPI cho tuần tới',
     'Khách nhắn: "Shop ơi còn hàng không, giá bao nhiêu vậy?" Trả lời giúp mình',
-    'Đơn nào còn nợ tiền? Soạn tin nhắc khéo',
-    'Gợi ý combo / khuyến mãi từ hàng đang bán mà vẫn có lãi',
+    'Soạn kịch bản chốt đơn cho khách còn phân vân vì giá',
+    'Gợi ý combo / upsell từ hàng đang bán mà vẫn có lãi',
+    'Nhớ giúp mình: ',
   ];
   async function loadChatHistory() {
     const x = session(); if (!x) return;
-    try { const r = await api('chatHistory', { token: x.token }); UI.chat = r.messages || []; }
+    try { const r = await api('chatHistory', { token: x.token }); UI.chat = r.messages || []; UI.remember = r.remember !== false; UI.memory = r.memory || []; /* old backend (no flag) stored everyone */ }
     catch (e) { if (e.code === 'AUTH_REQUIRED') return authExpired(); UI.chat = [{ role: 'assistant', text: 'Chưa tải được lịch sử chat: ' + e.message, error: true }]; }
     UI.chatLoaded = true; if (S && UI.tab === 'chat') { render(); }
   }
@@ -275,8 +276,11 @@
     const x = session(); if (!x) return authExpired();
     UI.chat.push({ role: 'user', text, mode: UI.chatMode }); UI.chatDraft = ''; UI.chatBusy = true; render(); chatScroll();
     try {
-      const r = await api('chat', { token: x.token, text, mode: UI.chatMode, context: L.chatContext(S, today()) });
+      // Accounts without memory: the server keeps nothing, so the page sends the recent turns itself.
+      const recent = UI.remember ? undefined : UI.chat.slice(0, -1).filter((m) => !m.error && !m.unsent).slice(-18).map((m) => ({ role: m.role, text: m.text }));
+      const r = await api('chat', { token: x.token, text, mode: UI.chatMode, context: L.chatContext(S, today()), recent });
       UI.chat.push(r.reply);
+      if (r.memory) UI.memory = r.memory;
       UI.chatUsage = r.limit ? `${r.usedToday}/${r.limit} lượt hôm nay` : '';
     } catch (e) {
       if (e.code === 'AUTH_REQUIRED') { UI.chatBusy = false; return authExpired(); }
@@ -285,6 +289,15 @@
     }
     UI.chatBusy = false; render(); chatScroll();
     const box = document.getElementById('chatInput'); if (box) box.focus();
+  }
+  function memoryModal() {
+    const items = UI.memory.slice().reverse();
+    openModal(`Bộ nhớ (${items.length})`, items.length
+      ? `<p class="sub">Những điều trợ lý đã ghi nhớ, mới nhất trước. Muốn thêm: nhắn “Nhớ giúp: …”. Muốn sửa: nhắn điều đúng, trợ lý tự thay.</p>
+        <ul class="list mem-list">${items.map((m) => `<li><div class="grow"><b>${esc(m.text)}</b><small>${esc(m.id)} · ${esc(new Date(m.at).toLocaleDateString('vi-VN'))}</small></div>
+        <button type="button" class="btn small ghost" data-act="mem-del:${esc(m.id)}" aria-label="Xoá ${esc(m.id)}">Xoá</button></li>`).join('')}</ul>`
+      : '<div class="empty"><b>Chưa có gì</b>Nhắn “Nhớ giúp: …” hoặc kể cho trợ lý về khách, lịch hẹn, mục tiêu.</div>',
+      items.length ? '<button type="button" class="btn danger" data-act="mem-clear">Xoá toàn bộ</button>' : '');
   }
   const MODE_LABEL = Object.fromEntries(MODES.map((m) => [m[0], m[1]]));
   function sourcesHtml(list) {
@@ -300,14 +313,17 @@
       <div class="bubble ${m.role}${m.error ? ' error' : ''}">
         <div class="bubble-text">${esc(m.text)}</div>
         ${m.role === 'assistant' && !m.error ? sourcesHtml(m.sources) + `<div class="bubble-foot">${m.mode ? `<small>${esc([MODE_LABEL[m.mode] || m.mode, m.provider].filter(Boolean).join(' · '))}</small>` : ''}<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button></div>` : ''}
+        ${m.remembered && m.remembered.length ? `<div class="remembered">📌 Đã ghi nhớ: ${m.remembered.map(esc).join(' · ')}</div>` : ''}
         ${m.unsent ? '<small class="red">Chưa gửi được</small>' : ''}
       </div>`).join('');
-    const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là trợ lý bán hàng của ${esc(S.settings.shopName)}.</b>
-      <p>Mình đọc được sản phẩm, giá, tồn kho, đơn và mẫu tin nhắn của shop (không gửi số điện thoại hay địa chỉ khách). Câu trả lời luôn ghi nguồn: dữ liệu shop hoặc trang web tham khảo. Hỏi bất cứ gì, hoặc dán tin nhắn của khách để mình soạn câu trả lời.</p>
+    const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là Hani Assistant: thư ký ảo, Sales Supervisor (giám sát bán hàng) và Sales Consultant (tư vấn bán hàng) của ${esc(S.settings.shopName)}.</b>
+      <p>${UI.remember ? 'Mình ghi nhớ những gì bạn kể (khách quen, lịch hẹn, mục tiêu, việc cần làm…) để nhắc và tư vấn về sau; xem hoặc xoá ở nút “Bộ nhớ”.' : 'Tài khoản này chỉ được hỏi đáp, mình không lưu và không ghi nhớ gì.'}
+      Mình đọc sản phẩm, giá, tồn kho, đơn và mẫu tin nhắn của shop (không gửi số điện thoại hay địa chỉ khách); câu trả lời luôn ghi nguồn.</p>
       <div class="chips">${CHAT_SUGGEST.map((q, i) => `<button class="chip" data-act="chat-suggest:${i}">${esc(q)}</button>`).join('')}</div></div>`;
     return `
-      <div class="page-head"><div><h1>Trợ lý AI</h1><p>Hỏi đáp, soạn tin nhắn khách, báo giá, gợi ý bán hàng từ dữ liệu của shop</p></div>
-        <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.chat.length ? '<button class="btn ghost" data-act="chat-clear">Xoá lịch sử chat</button>' : ''}</div></div>
+      <div class="page-head"><div><h1>Trợ lý AI</h1><p>Thư ký ảo · Sales Supervisor · Sales Consultant</p></div>
+        <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.remember ? `<button class="btn" data-act="memory">📌 Bộ nhớ (${UI.memory.length})</button>` : ''}${UI.chat.length ? `<button class="btn ghost" data-act="chat-clear">${UI.remember ? 'Xoá lịch sử chat' : 'Cuộc trò chuyện mới'}</button>` : ''}</div></div>
+      ${UI.chatLoaded && !UI.remember ? '<div class="notice">Tài khoản này không được lưu: trợ lý không ghi nhớ, cuộc trò chuyện mất khi tải lại trang. Chỉ tài khoản của chủ shop mới có bộ nhớ.</div>' : ''}
       <section class="card chat">
         <div class="chat-modes" role="radiogroup" aria-label="Response speed">${MODES.map(([id, label, hint]) =>
           `<button type="button" class="chip ${UI.chatMode === id ? 'active' : ''}" role="radio" aria-checked="${UI.chatMode === id}" data-act="chat-mode:${id}" title="${esc(hint)}">${esc(label)}</button>`).join('')}
@@ -318,7 +334,7 @@
           <textarea id="chatInput" rows="2" maxlength="4000" placeholder="Hỏi trợ lý hoặc dán tin nhắn của khách… (Enter để gửi, Shift+Enter xuống dòng)">${esc(UI.chatDraft)}</textarea>
           <button class="btn primary" type="submit" ${UI.chatBusy ? 'disabled' : ''}>Gửi</button>
         </form>
-        <p class="muted small chat-note">Câu trả lời do AI tạo, hãy đọc lại trước khi gửi khách. Lịch sử chat lưu riêng cho tài khoản đang đăng nhập; tài khoản khác không xem được.</p>
+        <p class="muted small chat-note">Câu trả lời do AI tạo, hãy đọc lại trước khi gửi khách.${UI.remember ? ' Lịch sử và bộ nhớ chỉ lưu cho tài khoản này.' : ''}</p>
       </section>`;
   };
 
@@ -617,13 +633,26 @@
       try { const r = await api('load', { token: session().token }); SYNC.version = r.version; SYNC.dirty = true; saveNow(); }
       catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); }
     },
-    'chat-suggest': (i) => sendChat(CHAT_SUGGEST[Number(i)]),
+    'chat-suggest': (i) => {
+      const q = CHAT_SUGGEST[Number(i)];
+      if (!q.endsWith(': ')) return sendChat(q);
+      UI.chatDraft = q; render(); const box = $('#chatInput'); box.focus(); box.setSelectionRange(q.length, q.length);
+    },
     'chat-copy': (i) => copy(UI.chat[Number(i)].text),
-    'chat-clear': () => confirmModal('Xoá lịch sử chat?', 'Xoá toàn bộ cuộc trò chuyện của tài khoản này trên máy chủ. Trợ lý sẽ không còn nhớ các trao đổi trước.', 'Xoá', async () => {
-      closeModal();
-      try { await api('chatClear', { token: session().token }); UI.chat = []; render(); toast('Đã xoá lịch sử chat'); }
+    'chat-clear': () => {
+      if (!UI.remember) { UI.chat = []; render(); return; }
+      confirmModal('Xoá lịch sử chat?', 'Xoá các tin nhắn đã lưu. Bộ nhớ dài hạn (📌) vẫn giữ; muốn xoá thì vào nút Bộ nhớ.', 'Xoá', async () => {
+        closeModal();
+        try { await api('chatClear', { token: session().token }); UI.chat = []; render(); toast('Đã xoá lịch sử chat'); }
+        catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); }
+      });
+    },
+    memory: () => memoryModal(),
+    'mem-del': async (id) => {
+      try { const r = await api('memoryDelete', { token: session().token, id }); UI.memory = r.memory || []; render(); memoryModal(); toast(id === '*' ? 'Đã xoá toàn bộ bộ nhớ' : 'Đã xoá'); }
       catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); }
-    }),
+    },
+    'mem-clear': () => confirmModal('Xoá toàn bộ bộ nhớ?', 'Trợ lý sẽ quên mọi điều đã ghi nhớ. Không hoàn tác được.', 'Xoá hết', () => { closeModal(); ACT['mem-del']('*'); }),
     'chat-mode': (m) => { if (!MODE_LABEL[m]) return; UI.chatMode = m; try { localStorage.setItem(CHAT_MODE, m); } catch (e) { /* ignore */ } render(); },
     more: () => openModal('Thêm', `<div class="more-list">${NAV.filter((n) => !SHORT[n[0]]).map(([id, label, ico]) =>
       `<button type="button" class="nav-btn" data-act="tab:${id}"><span class="ico" aria-hidden="true">${ico}</span><span>${esc(label)}</span></button>`).join('')}

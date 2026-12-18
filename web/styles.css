@@ -152,3 +152,6 @@ body.locked .shell, body.locked .bottom-nav { display: none; }
 .sources { margin-top: 8px; font-size: 13.5px; } .sources summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .sources ol { margin: 6px 0 0; padding-left: 20px; } .sources li { margin: 3px 0; overflow-wrap: anywhere; } .sources small { color: var(--muted); }
 .sources a { color: var(--brand); }
+.remembered { margin-top: 6px; font-size: 13px; color: #6d4300; background: var(--amber-soft); border-radius: 8px; padding: 6px 8px; }
+.modal-body > * { min-width: 0; }
+.mem-list .grow b { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (2026-12-19)
+- Hani Assistant: virtual secretary + Sales Supervisor + Sales Consultant.
+- Long-term memory (📌): the assistant saves facts the user gives (customers, appointments, goals, to-dos) and uses
+  them in every later answer; view/delete in the Bộ nhớ panel. "Nhớ giúp:" suggestion.
+- Only the memory account (`MEMORY_EMAILS`, default: first of `ALLOWED_EMAILS`) is stored; other accounts chat
+  without anything being saved.
+
 ## 0.3.1 (2026-12-19)
 - Fix: the code screen re-rendered every second during the resend countdown, wiping the typed code and
   re-focusing the input (keyboard/Mail autofill jumping on phones). Only the resend button updates now.

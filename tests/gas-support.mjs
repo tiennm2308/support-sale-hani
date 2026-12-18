@@ -28,6 +28,7 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
     PropertiesService: {getScriptProperties: () => ({
       getProperty: (k) => (props.has(k) ? props.get(k) : null),
       setProperty: (k, v) => { props.set(k, String(v)); },
+      deleteProperty: (k) => { props.delete(k); },
     })},
     LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock() {}})},
     Utilities: {

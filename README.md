@@ -42,6 +42,8 @@ Không cần cài package nào (Node ≥ 20). Chỉ dùng dữ liệu mẫu (gi�
      - Tuỳ chọn `GROQ_API_KEY` = key **miễn phí** của Groq (console.groq.com/keys), dự phòng khi Gemini hết lượt (không tìm web).
      - Tuỳ chọn trả phí `OPENAI_API_KEY`: chỉ dùng khi hai cái trên đều hết lượt. Không đặt thì không bao giờ tốn tiền.
      - Tuỳ chọn: `GEMINI_MODEL`, `GROQ_MODEL`, `OPENAI_MODEL`, `CHAT_DAILY_LIMIT` (mặc định 150 lượt/ngày cho tất cả).
+     - Tuỳ chọn `MEMORY_EMAILS`: tài khoản được lưu lịch sử và bộ nhớ. Mặc định là email **đầu tiên** trong
+       `ALLOWED_EMAILS`; các tài khoản khác chat được nhưng không lưu gì.
      - Lưu ý bản miễn phí: Google/Groq có thể dùng nội dung gửi lên để cải thiện dịch vụ. App không gửi số điện thoại,
        địa chỉ hay ghi chú của khách, nhưng tên sản phẩm, giá, tên khách và câu hỏi thì có.
    - Deploy → New deployment → Web app: *Execute as: Me*, *Who has access: Anyone*. Cấp quyền (gửi mail, gọi tokeninfo và OpenAI, file Drive do app tạo).

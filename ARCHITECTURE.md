@@ -52,11 +52,14 @@ flowchart LR
   `chatContext(S)` (logic.js): tên shop, sản phẩm (giá, giá vốn, số còn bán được), 40 đơn gần nhất, khách
   (tên, kênh, nhãn, số đơn) và mẫu tin nhắn; tối đa 24.000 ký tự. **Không gửi** số điện thoại, địa chỉ, nick mạng xã hội
   hay ghi chú của khách.
-- **Bộ nhớ riêng từng tài khoản**: mỗi email đăng nhập có một file lịch sử riêng trong Drive
-  (`support-sale-hani-chat-<hash>.json`, 200 tin gần nhất), tách khỏi file dữ liệu shop. Trợ lý dùng 19 tin gần nhất
-  của chính tài khoản đó làm ngữ cảnh; tài khoản khác không đọc được (`chatHistory`, `chatClear` theo email của phiên).
-  Lịch sử không liên quan bộ nhớ ChatGPT/Gemini của ai. Lưu ý bản free tier của Gemini/Groq có thể dùng nội dung để
-  cải thiện dịch vụ; OpenAI (nếu dùng) gọi với `store: false`.
+- **Vai trò**: "Hani Assistant" = thư ký ảo + Sales Supervisor + Sales Consultant (hướng dẫn hệ thống trong `Code.gs`).
+- **Bộ nhớ chỉ cho tài khoản của chủ shop**: `MEMORY_EMAILS` (mặc định là email **đầu tiên** trong `ALLOWED_EMAILS`).
+  Tài khoản đó có lịch sử chat (1000 tin) và **bộ nhớ dài hạn** (300 mục) trong một file Drive riêng
+  (`support-sale-hani-chat-<hash>.json`), tách khỏi file dữ liệu shop. Mỗi câu trả lời, mô hình có thể thêm khối
+  `<<<NHỚ` với dòng `+ điều cần nhớ` / `- id cần bỏ`; server tách khối này ra, lưu, và đưa toàn bộ bộ nhớ (mới nhất
+  trước, tối đa 30.000 ký tự) vào mọi câu hỏi sau. Người dùng xem/xoá từng mục ở nút "📌 Bộ nhớ".
+  Tài khoản khác vẫn chat được nhưng **server không đọc, không ghi gì**: trang tự gửi vài lượt gần nhất để giữ mạch
+  hội thoại, tải lại trang là mất. Không có gì bị xoá tự động (đặt sai `MEMORY_EMAILS` không làm mất bộ nhớ).
   File nằm trong Drive của chủ script (người deploy), nên về kỹ thuật chủ script mở được trong Drive.
 - **Tốc độ**: Instant (suy nghĩ tối thiểu, không tìm web, chỉ dữ liệu shop), Normal (suy nghĩ ít, có tìm web),
   Deep thinking (suy nghĩ nhiều, có tìm web, trả lời dài hơn). Lựa chọn lưu trong `localStorage`.

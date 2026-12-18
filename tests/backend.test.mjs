@@ -186,29 +186,62 @@ test('chat: needs a session and a key; store:false, reasoning by mode, web searc
   assert.equal(b.openaiCalls.length, 4);
 });
 
-test('chat memory is per account: saved on the server, used as context, invisible to other accounts', () => {
+test('memory: only the first allowed account (Hani) is stored; others chat statelessly and leave no file', () => {
   const b = chatSetup();
   b.props.set('OPENAI_API_KEY', 'sk-test-not-real');
   const hani = b.tokenFor('hani@example.com'), owner = b.tokenFor('owner@example.com');
+  assert.equal(b.call({op: 'chatHistory', token: hani}).remember, true);
+  assert.equal(b.call({op: 'chatHistory', token: owner}).remember, false);
   b.call({op: 'chat', token: hani, text: 'Câu hỏi riêng của Hani', mode: 'instant'});
   b.call({op: 'chat', token: hani, text: 'Câu thứ hai', mode: 'instant'});
-  // The second question carries the first exchange from Hani's own history.
   const input2 = b.openaiCalls[1].body.input.map((x) => x.content[0].text);
-  assert.deepEqual(input2.slice(0, 1).concat(input2.slice(-1)), ['Câu hỏi riêng của Hani', 'Câu thứ hai']);
-  const h = b.call({op: 'chatHistory', token: hani});
-  assert.equal(h.messages.length, 4);
-  assert.equal(h.messages[0].text, 'Câu hỏi riêng của Hani');
-  assert.equal(b.call({op: 'chatHistory', token: owner}).messages.length, 0, 'owner does not see Hani chat');
-  b.call({op: 'chat', token: owner, text: 'Owner question', mode: 'instant'});
-  assert.ok(!b.openaiCalls[2].body.input.some((x) => x.content[0].text.includes('Hani')), 'no cross-account context');
-  // Chat files are separate from the shop data file.
-  const chatFiles = [...b.files.values()].filter((f) => f.name.startsWith('support-sale-hani-chat-'));
-  assert.equal(chatFiles.length, 2);
-  assert.ok(![...b.files.values()].some((f) => f.name === 'support-sale-hani-data.json'), 'shop data untouched');
+  assert.deepEqual([input2[0], input2.at(-1)], ['Câu hỏi riêng của Hani', 'Câu thứ hai'], 'own history as context');
+  assert.equal(b.call({op: 'chatHistory', token: hani}).messages.length, 4);
+  // Owner: the page sends recent turns; the server uses them but stores nothing.
+  const r = b.call({op: 'chat', token: owner, text: 'Owner hỏi', mode: 'instant', recent: [{role: 'user', text: 'trước đó'}, {role: 'assistant', text: 'ok'}, {role: 'system', text: 'bad'}]});
+  assert.equal(r.ok, true); assert.equal(r.remember, false); assert.equal(r.memory, undefined);
+  const oc = b.openaiCalls[2].body;
+  assert.deepEqual(oc.input.map((x) => x.content[0].text), ['trước đó', 'ok', 'Owner hỏi']);
+  assert.match(oc.instructions, /KHÔNG được lưu bộ nhớ/);
+  assert.ok(!oc.instructions.includes('Hani'.repeat(2)) && !oc.input.some((x) => x.content[0].text.includes('riêng của Hani')), 'no cross-account context');
+  assert.equal(b.call({op: 'chatHistory', token: owner}).messages.length, 0);
+  const chatFiles = [...b.files.values()].filter((f) => f.name.startsWith('support-sale-hani-chat-') && !f.trashed);
+  assert.equal(chatFiles.length, 1, 'only Hani has a chat file');
   assert.equal(b.call({op: 'chatClear', token: hani}).ok, true);
   assert.equal(b.call({op: 'chatHistory', token: hani}).messages.length, 0);
-  assert.equal(b.call({op: 'chatHistory', token: owner}).messages.length, 2);
   assert.equal(b.call({op: 'chatHistory', token: 'f'.repeat(64)}).error, 'AUTH_REQUIRED');
+});
+
+test('memory: the assistant saves facts from a <<<NHỚ block, sees them later, can drop them; block hidden', () => {
+  let answer = 'Dạ mình đã ghi lại ạ.\n<<<NHỚ\n+ Chị Lan thích son màu cam, mua mỗi tháng.\n+ Mục tiêu tháng 1: doanh thu 30.000.000 ₫.\n>>>';
+  const b = chatSetup(() => ({status: 200, body: {candidates: [{content: {parts: [{text: answer}]}}]}}));
+  b.props.set('GEMINI_API_KEY', 'gm');
+  const hani = b.tokenFor('hani@example.com'), owner = b.tokenFor('owner@example.com');
+  const r1 = b.call({op: 'chat', token: hani, text: 'Nhớ giúp: chị Lan thích son cam; mục tiêu tháng 1 là 30 triệu', mode: 'normal'});
+  assert.equal(r1.reply.text, 'Dạ mình đã ghi lại ạ.');
+  assert.deepEqual(r1.reply.remembered, ['Chị Lan thích son màu cam, mua mỗi tháng.', 'Mục tiêu tháng 1: doanh thu 30.000.000 ₫.']);
+  assert.deepEqual(r1.memory.map((m) => m.id), ['m1', 'm2']);
+  answer = 'Dạ chị Lan thích son cam [Bộ nhớ: m1].\n<<<NHỚ\n- m2\n+ Chị Lan thích son màu cam, mua mỗi tháng.\n>>>';
+  const r2 = b.call({op: 'chat', token: hani, text: 'Chị Lan thích gì? Bỏ mục tiêu tháng 1 đi', mode: 'instant'});
+  const sys = b.llmCalls[1].body.systemInstruction.parts[0].text;
+  assert.match(sys, /BỘ NHỚ DÀI HẠN[\s\S]*m1 \(\d{4}-\d{2}-\d{2}\): Chị Lan thích son màu cam/);
+  assert.match(sys, /Sales Supervisor[\s\S]*Sales Consultant/);
+  assert.deepEqual(r2.memory.map((m) => m.id), ['m1'], 'm2 dropped, duplicate not re-added');
+  assert.equal(r2.reply.remembered, undefined);
+  assert.equal(b.call({op: 'chatHistory', token: hani}).memory.length, 1);
+  assert.deepEqual(b.call({op: 'memoryDelete', token: hani, id: 'm1'}).memory, []);
+  // A non-memory account never stores, even if the model emits a block.
+  answer = 'OK\n<<<NHỚ\n+ secret\n>>>';
+  const r3 = b.call({op: 'chat', token: owner, text: 'nhớ cái này', mode: 'instant'});
+  assert.equal(r3.reply.text, 'OK');
+  assert.equal(r3.reply.remembered, undefined);
+  assert.equal(b.call({op: 'chatHistory', token: owner}).memory.length, 0);
+  // MEMORY_EMAILS can name the account explicitly.
+  b.props.set('MEMORY_EMAILS', 'owner@example.com');
+  assert.equal(b.call({op: 'chatHistory', token: owner}).remember, true);
+  assert.equal(b.call({op: 'chatHistory', token: hani}).remember, false);
+  b.props.delete('MEMORY_EMAILS');  // setting fixed: Hani's history is still there, nothing was deleted
+  assert.equal(b.call({op: 'chatHistory', token: hani}).messages.length, 4);
 });
 
 test('chat: daily cap across accounts; history trimmed to 20 turns of context', () => {
