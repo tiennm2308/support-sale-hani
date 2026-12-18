@@ -33,12 +33,21 @@ Không cần cài package nào (Node ≥ 20). Chỉ dùng dữ liệu mẫu (gi�
 
 1. **Backend Apps Script** (tài khoản Google của chủ):
    - Tạo project mới tại script.google.com, dán `gas/Code.gs` và `gas/appsscript.json` (hoặc `clasp push` từ `gas/`).
-   - Project Settings → Script Properties: `ALLOWED_EMAIL` = email được phép đăng nhập, `GOOGLE_CLIENT_ID` = OAuth client ID ở bước 2.
-   - Deploy → New deployment → Web app: *Execute as: Me*, *Who has access: Anyone*. Cấp quyền (gửi mail, gọi tokeninfo, file Drive do app tạo).
+   - Project Settings → Script Properties:
+     - `ALLOWED_EMAILS` = các email được đăng nhập, cách nhau bằng dấu phẩy (ví dụ `a@gmail.com,b@gmail.com`).
+       Xoá một email khỏi danh sách là phiên của email đó hết hiệu lực ngay.
+     - `GOOGLE_CLIENT_ID` = OAuth client ID ở bước 2.
+     - `OPENAI_API_KEY` = API key OpenAI (platform.openai.com → API keys) để bật **Trợ lý AI**. Tính phí theo API,
+       tách biệt với gói ChatGPT Plus/Pro. Nên đặt hạn mức chi tiêu ở OpenAI Billing → Limits.
+     - Tuỳ chọn: `OPENAI_MODEL` (mặc định `gpt-5-mini`; phải là model có reasoning như họ GPT-5),
+       `CHAT_DAILY_LIMIT` (mặc định 150 lượt/ngày cho tất cả người dùng).
+     - Chế độ Normal và Deep thinking có tìm web: OpenAI tính thêm phí cho mỗi lần tìm. Instant không tìm web.
+   - Deploy → New deployment → Web app: *Execute as: Me*, *Who has access: Anyone*. Cấp quyền (gửi mail, gọi tokeninfo và OpenAI, file Drive do app tạo).
+   - Đã deploy trước đó: dán `Code.gs` mới rồi Deploy → Manage deployments → Edit → *New version* (URL giữ nguyên).
    - Chép URL `/exec`.
 2. **Google OAuth client** (Google Cloud Console → Credentials → OAuth client ID → Web application):
    Authorized JavaScript origins: `https://<user>.github.io`. Nếu consent screen đang ở chế độ *Testing*,
-   thêm email được phép vào *Test users*. Chỉ cần scope `openid email profile`.
+   thêm mọi email được phép vào *Test users*. Chỉ cần scope `openid email profile`.
 3. **GitHub**: Settings → Secrets and variables → Actions → *Variables*: `API_URL` (URL `/exec`), `GOOGLE_CLIENT_ID`.
    Settings → Pages → Source: *GitHub Actions*. Chạy lại workflow “Test and deploy to GitHub Pages”.
 

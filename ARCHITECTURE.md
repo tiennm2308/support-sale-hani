@@ -35,7 +35,8 @@ flowchart LR
 
 ## Ranh giới bảo mật
 
-- **Chỉ một tài khoản**: `ALLOWED_EMAIL` nằm trong Script Properties (không có trong repo công khai).
+- **Danh sách tài khoản**: `ALLOWED_EMAILS` (hoặc `ALLOWED_EMAIL` cũ) nằm trong Script Properties, không có trong repo công khai.
+  Mỗi tài khoản có mã, bộ đếm sai/khoá và tối đa 5 phiên riêng; xoá khỏi danh sách là mất phiên ngay.
   Backend kiểm tra ID token qua `oauth2.googleapis.com/tokeninfo`: issuer, `aud` = `GOOGLE_CLIENT_ID`, hạn, `email_verified`.
 - **MFA**: chỉ sau khi Google hợp lệ đúng tài khoản mới gửi mã 8 số tới chính email đó. Mã băm HMAC, sống 10 phút,
   dùng một lần; sai 5 lần khoá 15 phút; gửi lại sau 60 giây, tối đa 5 mã/giờ; tối đa 30 lần thử đăng nhập/giờ.
@@ -44,6 +45,26 @@ flowchart LR
   đăng xuất xoá phiên trên server. Frontend tự khoá khi đến hạn và giữ thay đổi chưa lưu để lưu sau khi đăng nhập lại.
 - Mọi thao tác dữ liệu đều cần phiên hợp lệ. Backend kiểm tra hình dạng dữ liệu và giới hạn 5 MB.
 - Nội dung người dùng luôn được escape khi hiển thị; file sao lưu nhập vào được làm sạch (`parseBackup`).
+
+## Trợ lý AI (chatbot)
+
+- Trang mặc định sau khi đăng nhập. Trình duyệt gửi `op: chat` gồm câu hỏi mới, tốc độ (`mode`) và
+  `chatContext(S)` (logic.js): tên shop, sản phẩm (giá, giá vốn, số còn bán được), 40 đơn gần nhất, khách
+  (tên, kênh, nhãn, số đơn) và mẫu tin nhắn; tối đa 24.000 ký tự. **Không gửi** số điện thoại, địa chỉ, nick mạng xã hội
+  hay ghi chú của khách.
+- **Bộ nhớ riêng từng tài khoản**: mỗi email đăng nhập có một file lịch sử riêng trong Drive
+  (`support-sale-hani-chat-<hash>.json`, 200 tin gần nhất), tách khỏi file dữ liệu shop. Trợ lý dùng 19 tin gần nhất
+  của chính tài khoản đó làm ngữ cảnh; tài khoản khác không đọc được (`chatHistory`, `chatClear` theo email của phiên).
+  Gọi OpenAI với `store: false`; dữ liệu API không dùng để huấn luyện và không liên quan bộ nhớ ChatGPT của ai.
+  File nằm trong Drive của chủ script (người deploy), nên về kỹ thuật chủ script mở được trong Drive.
+- **Tốc độ**: Instant (`reasoning.effort: minimal`, không tìm web, chỉ dữ liệu shop), Normal (`low`, có `web_search`),
+  Deep thinking (`high`, có `web_search`, trả lời dài hơn). Lựa chọn lưu trong `localStorage`.
+- **Có nguồn**: hướng dẫn bắt buộc ghi nguồn dữ liệu shop dạng `[Sản phẩm: …]`, `[Đơn: …]`, `[Khách: …]`;
+  kiến thức ngoài shop phải từ tìm kiếm web, link nguồn (`url_citation`) hiện dưới câu trả lời (chỉ http/https).
+  Thuật ngữ chuyên môn giữ nguyên, kèm giải nghĩa tiếng Việt trong ngoặc.
+- Apps Script kiểm tra phiên, độ dài, trần `CHAT_DAILY_LIMIT`; key chỉ nằm trong Script Properties.
+- Bot không có công cụ nào ngoài tìm web: không sửa dữ liệu, không gửi tin. Tin nhắn khách và trang web là dữ liệu,
+  không phải lệnh. Test và `npm run dev` dùng OpenAI giả; không bao giờ gọi API thật.
 
 ## Build, deploy, test
 

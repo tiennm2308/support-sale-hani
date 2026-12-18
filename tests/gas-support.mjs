@@ -5,8 +5,10 @@ import vm from 'node:vm';
 
 const signed = (buf) => [...buf].map((b) => (b > 127 ? b - 256 : b));
 
-export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test-client', tokens = {}, clock} = {}) {
-  const props = new Map([['ALLOWED_EMAIL', allowedEmail], ['GOOGLE_CLIENT_ID', clientId]]);
+// openai(request) → {status, body}: stands in for api.openai.com. Tests never reach the real API.
+export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test-client', tokens = {}, clock, openai} = {}) {
+  const props = new Map([['ALLOWED_EMAILS', allowedEmail], ['GOOGLE_CLIENT_ID', clientId]]);
+  const openaiCalls = [];
   const mail = [], files = new Map(), fetches = [];
   let fileSeq = 0, mailQuota = 100;
   const file = (id) => {
@@ -34,8 +36,15 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
       formatDate: (d, tz, fmt) => new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10),
     },
     MailApp: {getRemainingDailyQuota: () => mailQuota, sendEmail: (m) => { mail.push(m); mailQuota--; }},
-    UrlFetchApp: {fetch: (url) => {
+    UrlFetchApp: {fetch: (url, opts) => {
       fetches.push(url);
+      if (url === 'https://api.openai.com/v1/responses') {
+        const req = {headers: opts.headers, body: JSON.parse(opts.payload)};
+        openaiCalls.push(req);
+        const r = openai ? openai(req) : {status: 500, body: {}};
+        return {getResponseCode: () => r.status, getContentText: () => JSON.stringify(r.body)};
+      }
+      if (!url.startsWith('https://oauth2.googleapis.com/tokeninfo?')) throw new Error('Unexpected fetch ' + url);
       const tok = decodeURIComponent(url.split('id_token=')[1]);
       const info = tokens[tok];
       return {getResponseCode: () => (info ? 200 : 400), getContentText: () => JSON.stringify(info || {error: 'invalid_token'})};
@@ -55,5 +64,5 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
     return t;
   };
   const lastCode = () => { const m = mail[mail.length - 1]; return m && m.body.match(/: (\d{8})/)[1]; };
-  return {ctx, call, props, mail, files, fetches, tokens, idToken, lastCode, setMailQuota: (n) => { mailQuota = n; }};
+  return {ctx, call, props, openaiCalls, mail, files, fetches, tokens, idToken, lastCode, setMailQuota: (n) => { mailQuota = n; }};
 }
