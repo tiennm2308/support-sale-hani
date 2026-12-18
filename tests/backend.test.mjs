@@ -136,39 +136,89 @@ test('legacy ALLOWED_EMAIL still works', () => {
   assert.equal(b.call({op: 'start', idToken: b.idToken('hani@example.com')}).ok, true);
 });
 
-test('chat: needs a session and a key, sends bounded history with store:false, counts a daily cap', () => {
+function chatSetup(reply) {
   let now = Date.UTC(2099, 0, 10, 3, 0, 0);
-  const b = loadBackend({clock: () => now, openai: ({body}) => ({status: 200, body: {status: 'completed', output: [
-    {type: 'reasoning'}, {type: 'message', content: [{type: 'output_text', text: 'Dạ shop còn hàng ạ.'}]}]}})});
-  const ask = (token, extra = {}) => b.call(Object.assign({op: 'chat', token, messages: [{role: 'user', text: 'Còn hàng không?'}], context: 'Shop: Hani'}, extra));
+  const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clock: () => now, openai: reply || (({body}) => ({status: 200, body: {status: 'completed', output: [
+    {type: 'reasoning'}, {type: 'web_search_call', status: 'completed'},
+    {type: 'message', content: [{type: 'output_text', text: 'Dạ shop còn hàng ạ [Sản phẩm: Sample A].', annotations: [
+      {type: 'url_citation', url: 'https://example.com/guide', title: 'Guide'},
+      {type: 'url_citation', url: 'https://example.com/guide', title: 'Guide again'},
+      {type: 'url_citation', url: 'javascript:alert(1)', title: 'bad'}]}]}]}}))});
+  b.tick = (ms) => { now += ms; };
+  b.tokenFor = (email) => {
+    const s = b.call({op: 'start', idToken: b.idToken(email)});
+    const v = b.call({op: 'verify', challengeId: s.challengeId, code: b.lastCode()});
+    now += 61000;
+    return v.token;
+  };
+  return b;
+}
+
+test('chat: needs a session and a key; store:false, reasoning by mode, web search except Instant, safe sources', () => {
+  const b = chatSetup();
+  const ask = (token, extra = {}) => b.call(Object.assign({op: 'chat', token, text: 'Còn hàng không?', context: 'Shop: Hani'}, extra));
   assert.equal(ask('f'.repeat(64)).error, 'AUTH_REQUIRED');
-  const s = b.call({op: 'start', idToken: b.idToken('hani@example.com')});
-  const {token} = b.call({op: 'verify', challengeId: s.challengeId, code: b.lastCode()});
+  const token = b.tokenFor('hani@example.com');
   assert.equal(ask(token).error, 'CHAT_OFF');
-  assert.equal(b.call({op: 'config'}).chat, false);
-  b.props.set('OPENAI_API_KEY', 'sk-test-not-real'); b.props.set('CHAT_DAILY_LIMIT', '2');
-  assert.equal(b.call({op: 'config'}).chat, true);
-  const r = ask(token);
+  b.props.set('OPENAI_API_KEY', 'sk-test-not-real');
+  const r = ask(token, {mode: 'normal'});
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.text, 'Dạ shop còn hàng ạ.');
-  const sent = b.openaiCalls[0];
-  assert.equal(sent.headers.Authorization, 'Bearer sk-test-not-real');
-  assert.equal(sent.body.store, false);
-  assert.equal(sent.body.model, 'gpt-5-mini');
-  assert.match(sent.body.instructions, /DỮ LIỆU SHOP[\s\S]*Shop: Hani/);
-  assert.deepEqual(sent.body.input, [{role: 'user', content: [{type: 'input_text', text: 'Còn hàng không?'}]}]);
+  assert.equal(r.reply.text, 'Dạ shop còn hàng ạ [Sản phẩm: Sample A].');
+  assert.deepEqual(r.reply.sources, [{title: 'Guide', url: 'https://example.com/guide'}]);
+  const sent = b.openaiCalls[0].body;
+  assert.equal(b.openaiCalls[0].headers.Authorization, 'Bearer sk-test-not-real');
+  assert.equal(sent.store, false);
+  assert.equal(sent.reasoning.effort, 'low');
+  assert.deepEqual(sent.tools, [{type: 'web_search'}]);
+  assert.match(sent.instructions, /CÓ CƠ SỞ VÀ CÓ NGUỒN/);
+  assert.match(sent.instructions, /giải nghĩa tiếng Việt trong ngoặc/);
+  assert.match(sent.instructions, /DỮ LIỆU SHOP[\s\S]*Shop: Hani/);
+  ask(token, {mode: 'instant'});
+  assert.equal(b.openaiCalls[1].body.reasoning.effort, 'minimal');
+  assert.equal(b.openaiCalls[1].body.tools, undefined);
+  ask(token, {mode: 'deep'});
+  assert.equal(b.openaiCalls[2].body.reasoning.effort, 'high');
+  ask(token, {mode: 'whatever'});
+  assert.equal(b.openaiCalls[3].body.reasoning.effort, 'low', 'unknown mode falls back to normal');
   assert.ok(!JSON.stringify(r).includes('sk-test'), 'key never returned');
-  // bad input is rejected before any API call
-  assert.equal(ask(token, {messages: [{role: 'system', text: 'x'}]}).error, 'BAD_REQUEST');
-  assert.equal(ask(token, {messages: [{role: 'user', text: 'x'.repeat(4001)}]}).error, 'TOO_LARGE');
-  assert.equal(ask(token, {messages: [{role: 'user', text: 'a'}, {role: 'assistant', text: 'b'}]}).error, 'BAD_REQUEST');
-  assert.equal(b.openaiCalls.length, 1);
-  // long history is trimmed to the last 20 turns
-  const long = Array.from({length: 31}, (_, i) => ({role: i % 2 ? 'assistant' : 'user', text: 'm' + i}));
-  assert.equal(ask(token, {messages: long}).ok, true);
-  assert.equal(b.openaiCalls[1].body.input.length, 20);
-  assert.equal(ask(token).error, 'CHAT_LIMIT');
-  assert.equal(b.openaiCalls.length, 2);
-  now += 24 * H;
-  assert.equal(ask(token).ok, true, 'cap resets the next day');
+  assert.equal(ask(token, {text: ''}).error, 'BAD_REQUEST');
+  assert.equal(ask(token, {text: 'x'.repeat(4001)}).error, 'TOO_LARGE');
+  assert.equal(b.openaiCalls.length, 4);
+});
+
+test('chat memory is per account: saved on the server, used as context, invisible to other accounts', () => {
+  const b = chatSetup();
+  b.props.set('OPENAI_API_KEY', 'sk-test-not-real');
+  const hani = b.tokenFor('hani@example.com'), owner = b.tokenFor('owner@example.com');
+  b.call({op: 'chat', token: hani, text: 'Câu hỏi riêng của Hani', mode: 'instant'});
+  b.call({op: 'chat', token: hani, text: 'Câu thứ hai', mode: 'instant'});
+  // The second question carries the first exchange from Hani's own history.
+  const input2 = b.openaiCalls[1].body.input.map((x) => x.content[0].text);
+  assert.deepEqual(input2.slice(0, 1).concat(input2.slice(-1)), ['Câu hỏi riêng của Hani', 'Câu thứ hai']);
+  const h = b.call({op: 'chatHistory', token: hani});
+  assert.equal(h.messages.length, 4);
+  assert.equal(h.messages[0].text, 'Câu hỏi riêng của Hani');
+  assert.equal(b.call({op: 'chatHistory', token: owner}).messages.length, 0, 'owner does not see Hani chat');
+  b.call({op: 'chat', token: owner, text: 'Owner question', mode: 'instant'});
+  assert.ok(!b.openaiCalls[2].body.input.some((x) => x.content[0].text.includes('Hani')), 'no cross-account context');
+  // Chat files are separate from the shop data file.
+  const chatFiles = [...b.files.values()].filter((f) => f.name.startsWith('support-sale-hani-chat-'));
+  assert.equal(chatFiles.length, 2);
+  assert.ok(![...b.files.values()].some((f) => f.name === 'support-sale-hani-data.json'), 'shop data untouched');
+  assert.equal(b.call({op: 'chatClear', token: hani}).ok, true);
+  assert.equal(b.call({op: 'chatHistory', token: hani}).messages.length, 0);
+  assert.equal(b.call({op: 'chatHistory', token: owner}).messages.length, 2);
+  assert.equal(b.call({op: 'chatHistory', token: 'f'.repeat(64)}).error, 'AUTH_REQUIRED');
+});
+
+test('chat: daily cap across accounts; history trimmed to 20 turns of context', () => {
+  const b = chatSetup();
+  b.props.set('OPENAI_API_KEY', 'sk-test-not-real'); b.props.set('CHAT_DAILY_LIMIT', '12');
+  const t = b.tokenFor('hani@example.com');
+  for (let i = 0; i < 12; i++) assert.equal(b.call({op: 'chat', token: t, text: 'q' + i, mode: 'instant'}).ok, true);
+  assert.equal(b.openaiCalls[11].body.input.length, 20);
+  assert.equal(b.call({op: 'chat', token: t, text: 'over', mode: 'instant'}).error, 'CHAT_LIMIT');
+  assert.equal(b.openaiCalls.length, 12);
+  b.tick(24 * H);
+  assert.equal(b.call({op: 'chat', token: t, text: 'next day', mode: 'instant'}).ok, true);
 });

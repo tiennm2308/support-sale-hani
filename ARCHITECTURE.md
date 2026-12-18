@@ -48,16 +48,23 @@ flowchart LR
 
 ## Trợ lý AI (chatbot)
 
-- Trang mặc định sau khi đăng nhập. Trình duyệt gửi `op: chat` gồm tối đa 20 lượt hội thoại gần nhất và
+- Trang mặc định sau khi đăng nhập. Trình duyệt gửi `op: chat` gồm câu hỏi mới, tốc độ (`mode`) và
   `chatContext(S)` (logic.js): tên shop, sản phẩm (giá, giá vốn, số còn bán được), 40 đơn gần nhất, khách
   (tên, kênh, nhãn, số đơn) và mẫu tin nhắn; tối đa 24.000 ký tự. **Không gửi** số điện thoại, địa chỉ, nick mạng xã hội
   hay ghi chú của khách.
-- Apps Script kiểm tra phiên, giới hạn độ dài, đếm trần `CHAT_DAILY_LIMIT`, rồi gọi OpenAI Responses API bằng
-  `OPENAI_API_KEY` của chủ với `store: false`. Key chỉ nằm trong Script Properties, không bao giờ tới trình duyệt.
-- Hội thoại chỉ giữ trong `sessionStorage` của tab, xoá khi đăng xuất; không lưu lên Drive.
-- Tin nhắn khách dán vào được coi là dữ liệu (hướng dẫn hệ thống cấm làm theo lệnh trong đó). Bot không có công cụ
-  nào: không sửa dữ liệu, không gửi tin, chỉ trả lời văn bản để người dùng đọc lại rồi tự gửi.
-- Test và `npm run dev` dùng OpenAI giả; không bao giờ gọi API thật.
+- **Bộ nhớ riêng từng tài khoản**: mỗi email đăng nhập có một file lịch sử riêng trong Drive
+  (`support-sale-hani-chat-<hash>.json`, 200 tin gần nhất), tách khỏi file dữ liệu shop. Trợ lý dùng 19 tin gần nhất
+  của chính tài khoản đó làm ngữ cảnh; tài khoản khác không đọc được (`chatHistory`, `chatClear` theo email của phiên).
+  Gọi OpenAI với `store: false`; dữ liệu API không dùng để huấn luyện và không liên quan bộ nhớ ChatGPT của ai.
+  File nằm trong Drive của chủ script (người deploy), nên về kỹ thuật chủ script mở được trong Drive.
+- **Tốc độ**: Instant (`reasoning.effort: minimal`, không tìm web, chỉ dữ liệu shop), Normal (`low`, có `web_search`),
+  Deep thinking (`high`, có `web_search`, trả lời dài hơn). Lựa chọn lưu trong `localStorage`.
+- **Có nguồn**: hướng dẫn bắt buộc ghi nguồn dữ liệu shop dạng `[Sản phẩm: …]`, `[Đơn: …]`, `[Khách: …]`;
+  kiến thức ngoài shop phải từ tìm kiếm web, link nguồn (`url_citation`) hiện dưới câu trả lời (chỉ http/https).
+  Thuật ngữ chuyên môn giữ nguyên, kèm giải nghĩa tiếng Việt trong ngoặc.
+- Apps Script kiểm tra phiên, độ dài, trần `CHAT_DAILY_LIMIT`; key chỉ nằm trong Script Properties.
+- Bot không có công cụ nào ngoài tìm web: không sửa dữ liệu, không gửi tin. Tin nhắn khách và trang web là dữ liệu,
+  không phải lệnh. Test và `npm run dev` dùng OpenAI giả; không bao giờ gọi API thật.
 
 ## Build, deploy, test
 

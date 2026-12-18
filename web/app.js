@@ -8,8 +8,14 @@
 
   /* ---------- state ---------- */
   let S = null;               // business data, only in memory after login
-  const CHAT = 'ssh.chat.v1';  // conversation of this tab only (sessionStorage), cleared on logout
-  const UI = { tab: 'chat', chat: [], chatDraft: '', chatBusy: false, chatUsage: '', orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
+  const CHAT_MODE = 'ssh.chatmode.v1';  // only the chosen speed is kept in the browser
+  const MODES = [
+    ['instant', 'Instant', 'Trả lời ngay từ dữ liệu shop, không tìm web'],
+    ['normal', 'Normal', 'Cân bằng; tìm web khi cần, có nguồn tham khảo'],
+    ['deep', 'Deep thinking', 'Suy nghĩ kỹ, phân tích sâu; chậm hơn'],
+  ];
+  const savedMode = () => { try { const m = localStorage.getItem(CHAT_MODE); return MODES.some((x) => x[0] === m) ? m : 'normal'; } catch (e) { return 'normal'; } };
+  const UI = { tab: 'chat', chat: [], chatLoaded: false, chatDraft: '', chatBusy: false, chatUsage: '', chatMode: savedMode(), orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
   const SYNC = { version: 0, dirty: false, saving: false, error: '', savedAt: '', timer: 0 };
 
   function persist(next, message) {
@@ -81,6 +87,7 @@
       document.body.classList.remove('locked');
       watchExpiry();
       render();
+      loadChatHistory();
     } catch (e) {
       if (e.code === 'AUTH_REQUIRED') { setSession(null); return showLogin(); }
       showBoot(e.message, true);
@@ -215,7 +222,7 @@
     const x = session();
     if (SYNC.dirty) await saveNow();
     if (x) { try { await api('logout', { token: x.token }); } catch (e) { /* session is dropped locally anyway */ } }
-    setSession(null); S = null; SYNC.dirty = false; UI.quote = []; UI.chat = []; UI.chatDraft = ''; saveChat();
+    setSession(null); S = null; SYNC.dirty = false; UI.quote = []; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     $('#main').innerHTML = ''; LOGIN.error = ''; LOGIN.step = 'google';
     showLogin();
@@ -229,47 +236,64 @@
     'Đơn nào còn nợ tiền? Soạn tin nhắc khéo',
     'Gợi ý combo / khuyến mãi từ hàng đang bán mà vẫn có lãi',
   ];
-  function loadChat() { try { const x = JSON.parse(sessionStorage.getItem(CHAT) || '[]'); UI.chat = Array.isArray(x) ? x.slice(-40) : []; } catch (e) { UI.chat = []; } }
-  function saveChat() { try { if (UI.chat.length) sessionStorage.setItem(CHAT, JSON.stringify(UI.chat.slice(-40))); else sessionStorage.removeItem(CHAT); } catch (e) { /* ignore */ } }
+  async function loadChatHistory() {
+    const x = session(); if (!x) return;
+    try { const r = await api('chatHistory', { token: x.token }); UI.chat = r.messages || []; }
+    catch (e) { if (e.code === 'AUTH_REQUIRED') return authExpired(); UI.chat = [{ role: 'assistant', text: 'Chưa tải được lịch sử chat: ' + e.message, error: true }]; }
+    UI.chatLoaded = true; if (S && UI.tab === 'chat') { render(); }
+  }
   function chatScroll() { const b = document.getElementById('chatLog'); if (b) b.scrollTop = b.scrollHeight; }
   async function sendChat(text) {
     text = String(text || '').trim();
     if (!text || UI.chatBusy) return;
     if (text.length > 4000) return toast('Tin nhắn tối đa 4000 ký tự');
     const x = session(); if (!x) return authExpired();
-    UI.chat.push({ role: 'user', text }); UI.chatDraft = ''; UI.chatBusy = true; saveChat(); render(); chatScroll();
+    UI.chat.push({ role: 'user', text, mode: UI.chatMode }); UI.chatDraft = ''; UI.chatBusy = true; render(); chatScroll();
     try {
-      const history = UI.chat.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, text: m.text }));
-      const r = await api('chat', { token: x.token, messages: history, context: L.chatContext(S, today()) });
-      UI.chat.push({ role: 'assistant', text: r.text });
+      const r = await api('chat', { token: x.token, text, mode: UI.chatMode, context: L.chatContext(S, today()) });
+      UI.chat.push(r.reply);
       UI.chatUsage = r.limit ? `${r.usedToday}/${r.limit} lượt hôm nay` : '';
     } catch (e) {
       if (e.code === 'AUTH_REQUIRED') { UI.chatBusy = false; return authExpired(); }
+      UI.chat[UI.chat.length - 1].unsent = true;
       UI.chat.push({ role: 'assistant', text: e.message, error: true });
     }
-    UI.chatBusy = false; saveChat(); render(); chatScroll();
+    UI.chatBusy = false; render(); chatScroll();
     const box = document.getElementById('chatInput'); if (box) box.focus();
+  }
+  const MODE_LABEL = Object.fromEntries(MODES.map((m) => [m[0], m[1]]));
+  function sourcesHtml(list) {
+    const ok = (list || []).filter((x) => /^https?:\/\//i.test(x.url));
+    if (!ok.length) return '';
+    return `<details class="sources" open><summary>Nguồn tham khảo (${ok.length})</summary><ol>${ok.map((x) => {
+      let host = ''; try { host = new URL(x.url).hostname.replace(/^www\./, ''); } catch (e) { /* ignore */ }
+      return `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title || host)}</a> <small>${esc(host)}</small></li>`;
+    }).join('')}</ol></details>`;
   }
   function chatPage() {
     const msgs = UI.chat.map((m, i) => `
       <div class="bubble ${m.role}${m.error ? ' error' : ''}">
         <div class="bubble-text">${esc(m.text)}</div>
-        ${m.role === 'assistant' && !m.error ? `<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button>` : ''}
+        ${m.role === 'assistant' && !m.error ? sourcesHtml(m.sources) + `<div class="bubble-foot">${m.mode ? `<small>${esc(MODE_LABEL[m.mode] || m.mode)}</small>` : ''}<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button></div>` : ''}
+        ${m.unsent ? '<small class="red">Chưa gửi được</small>' : ''}
       </div>`).join('');
     const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là trợ lý bán hàng của ${esc(S.settings.shopName)}.</b>
-      <p>Mình đọc được sản phẩm, giá, tồn kho, đơn và mẫu tin nhắn của shop (không gửi số điện thoại hay địa chỉ khách). Hỏi bất cứ gì, hoặc dán tin nhắn của khách để mình soạn câu trả lời.</p>
+      <p>Mình đọc được sản phẩm, giá, tồn kho, đơn và mẫu tin nhắn của shop (không gửi số điện thoại hay địa chỉ khách). Câu trả lời luôn ghi nguồn: dữ liệu shop hoặc trang web tham khảo. Hỏi bất cứ gì, hoặc dán tin nhắn của khách để mình soạn câu trả lời.</p>
       <div class="chips">${CHAT_SUGGEST.map((q, i) => `<button class="chip" data-act="chat-suggest:${i}">${esc(q)}</button>`).join('')}</div></div>`;
     return `
       <div class="page-head"><div><h1>Trợ lý AI</h1><p>Hỏi đáp, soạn tin nhắn khách, báo giá, gợi ý bán hàng từ dữ liệu của shop</p></div>
-        <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.chat.length ? '<button class="btn ghost" data-act="chat-clear">Cuộc trò chuyện mới</button>' : ''}</div></div>
+        <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.chat.length ? '<button class="btn ghost" data-act="chat-clear">Xoá lịch sử chat</button>' : ''}</div></div>
       <section class="card chat">
-        <div class="chat-log" id="chatLog" aria-live="polite">${UI.chat.length ? msgs : intro}${UI.chatBusy ? '<div class="bubble assistant typing" role="status">Đang soạn trả lời…</div>' : ''}</div>
+        <div class="chat-modes" role="radiogroup" aria-label="Response speed">${MODES.map(([id, label, hint]) =>
+          `<button type="button" class="chip ${UI.chatMode === id ? 'active' : ''}" role="radio" aria-checked="${UI.chatMode === id}" data-act="chat-mode:${id}" title="${esc(hint)}">${esc(label)}</button>`).join('')}
+          <small class="muted">${esc((MODES.find((m) => m[0] === UI.chatMode) || MODES[1])[2])}</small></div>
+        <div class="chat-log" id="chatLog" aria-live="polite">${!UI.chatLoaded ? '<div class="empty">Đang tải lịch sử chat…</div>' : UI.chat.length ? msgs : intro}${UI.chatBusy ? '<div class="bubble assistant typing" role="status">Đang soạn trả lời…</div>' : ''}</div>
         <form class="chat-form" id="chatForm">
           <label class="sr-only" for="chatInput">Nhập câu hỏi</label>
           <textarea id="chatInput" rows="2" maxlength="4000" placeholder="Hỏi trợ lý hoặc dán tin nhắn của khách… (Enter để gửi, Shift+Enter xuống dòng)">${esc(UI.chatDraft)}</textarea>
           <button class="btn primary" type="submit" ${UI.chatBusy ? 'disabled' : ''}>Gửi</button>
         </form>
-        <p class="muted small chat-note">Câu trả lời do AI tạo, hãy đọc lại trước khi gửi khách. Cuộc trò chuyện chỉ giữ trong tab này.</p>
+        <p class="muted small chat-note">Câu trả lời do AI tạo, hãy đọc lại trước khi gửi khách. Lịch sử chat lưu riêng cho tài khoản đang đăng nhập; tài khoản khác không xem được.</p>
       </section>`;
   };
 
@@ -570,7 +594,12 @@
     },
     'chat-suggest': (i) => sendChat(CHAT_SUGGEST[Number(i)]),
     'chat-copy': (i) => copy(UI.chat[Number(i)].text),
-    'chat-clear': () => { UI.chat = []; saveChat(); render(); },
+    'chat-clear': () => confirmModal('Xoá lịch sử chat?', 'Xoá toàn bộ cuộc trò chuyện của tài khoản này trên máy chủ. Trợ lý sẽ không còn nhớ các trao đổi trước.', 'Xoá', async () => {
+      closeModal();
+      try { await api('chatClear', { token: session().token }); UI.chat = []; render(); toast('Đã xoá lịch sử chat'); }
+      catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); }
+    }),
+    'chat-mode': (m) => { if (!MODE_LABEL[m]) return; UI.chatMode = m; try { localStorage.setItem(CHAT_MODE, m); } catch (e) { /* ignore */ } render(); },
     more: () => openModal('Thêm', `<div class="more-list">${NAV.filter((n) => !SHORT[n[0]]).map(([id, label, ico]) =>
       `<button type="button" class="nav-btn" data-act="tab:${id}"><span class="ico" aria-hidden="true">${ico}</span><span>${esc(label)}</span></button>`).join('')}
       <button type="button" class="nav-btn" data-act="logout"><span class="ico" aria-hidden="true">⎋</span><span>Đăng xuất</span></button></div>`, ''),
@@ -703,6 +732,5 @@
     renderSync();
     if (UI.tab === 'chat') chatScroll();
   }
-  loadChat();
   if (session()) loadFromServer(); else showLogin();
 })();

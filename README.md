@@ -39,7 +39,9 @@ Không cần cài package nào (Node ≥ 20). Chỉ dùng dữ liệu mẫu (gi�
      - `GOOGLE_CLIENT_ID` = OAuth client ID ở bước 2.
      - `OPENAI_API_KEY` = API key OpenAI (platform.openai.com → API keys) để bật **Trợ lý AI**. Tính phí theo API,
        tách biệt với gói ChatGPT Plus/Pro. Nên đặt hạn mức chi tiêu ở OpenAI Billing → Limits.
-     - Tuỳ chọn: `OPENAI_MODEL` (mặc định `gpt-5-mini`), `CHAT_DAILY_LIMIT` (mặc định 150 lượt/ngày cho tất cả người dùng).
+     - Tuỳ chọn: `OPENAI_MODEL` (mặc định `gpt-5-mini`; phải là model có reasoning như họ GPT-5),
+       `CHAT_DAILY_LIMIT` (mặc định 150 lượt/ngày cho tất cả người dùng).
+     - Chế độ Normal và Deep thinking có tìm web: OpenAI tính thêm phí cho mỗi lần tìm. Instant không tìm web.
    - Deploy → New deployment → Web app: *Execute as: Me*, *Who has access: Anyone*. Cấp quyền (gửi mail, gọi tokeninfo và OpenAI, file Drive do app tạo).
    - Đã deploy trước đó: dán `Code.gs` mới rồi Deploy → Manage deployments → Edit → *New version* (URL giữ nguyên).
    - Chép URL `/exec`.

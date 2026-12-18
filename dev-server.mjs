@@ -11,8 +11,10 @@ const DEV_TOKEN = 'dev-id-token-for-local-testing-only';
 const fakeOpenAI = ({body}) => {
   const last = body.input.at(-1).content[0].text;
   const products = (body.instructions.match(/^- .*$/gm) || []).length;
+  const web = !!body.tools;
   return {status: 200, body: {status: 'completed', output: [{type: 'message', content: [{type: 'output_text',
-    text: `[Trả lời giả từ dev server]\nBạn hỏi: “${last.slice(0, 200)}”\nDữ liệu shop gửi kèm: ${body.instructions.length} ký tự, ${products} dòng.\nModel: ${body.model}`}]}]}};
+    text: `[Trả lời giả từ dev server]\nBạn hỏi: “${last.slice(0, 200)}”\nreasoning (mức suy nghĩ): ${body.reasoning.effort} · web search (tìm web): ${web ? 'có' : 'không'} · nhớ ${body.input.length - 1} tin trước [Thống kê tháng]\nDữ liệu shop gửi kèm: ${products} dòng.`,
+    annotations: web ? [{type: 'url_citation', url: 'https://example.com/sample-source', title: 'Sample source (giả)'}] : []}]}]}};
 };
 const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clientId: 'dev-client', openai: fakeOpenAI});
 b.props.set('OPENAI_API_KEY', 'dev-fake-key');
