@@ -7,7 +7,15 @@ import {loadBackend} from './tests/gas-support.mjs';
 
 const PORT = Number(process.env.PORT || 8790);
 const DEV_TOKEN = 'dev-id-token-for-local-testing-only';
-const b = loadBackend({allowedEmail: 'hani@example.com', clientId: 'dev-client'});
+// Fake chatbot: echoes what it received. The real OpenAI API is never called from the dev server.
+const fakeOpenAI = ({body}) => {
+  const last = body.input.at(-1).content[0].text;
+  const products = (body.instructions.match(/^- .*$/gm) || []).length;
+  return {status: 200, body: {status: 'completed', output: [{type: 'message', content: [{type: 'output_text',
+    text: `[Trả lời giả từ dev server]\nBạn hỏi: “${last.slice(0, 200)}”\nDữ liệu shop gửi kèm: ${body.instructions.length} ký tự, ${products} dòng.\nModel: ${body.model}`}]}]}};
+};
+const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clientId: 'dev-client', openai: fakeOpenAI});
+b.props.set('OPENAI_API_KEY', 'dev-fake-key');
 b.tokens[DEV_TOKEN] = {iss: 'accounts.google.com', aud: 'dev-client', email: 'hani@example.com', email_verified: 'true', exp: '4102444800'};
 const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json'};
 const root = new URL('./web/', import.meta.url).pathname;

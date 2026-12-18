@@ -8,7 +8,8 @@
 
   /* ---------- state ---------- */
   let S = null;               // business data, only in memory after login
-  const UI = { tab: 'today', orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
+  const CHAT = 'ssh.chat.v1';  // conversation of this tab only (sessionStorage), cleared on logout
+  const UI = { tab: 'chat', chat: [], chatDraft: '', chatBusy: false, chatUsage: '', orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
   const SYNC = { version: 0, dirty: false, saving: false, error: '', savedAt: '', timer: 0 };
 
   function persist(next, message) {
@@ -126,17 +127,18 @@
 
   /* ---------- navigation ---------- */
   const NAV = [
-    ['today', 'Hôm nay', '◎'], ['orders', 'Đơn hàng', '▤'], ['customers', 'Khách hàng', '☺'],
+    ['chat', 'Trợ lý AI', '✦'], ['today', 'Hôm nay', '◎'], ['orders', 'Đơn hàng', '▤'], ['customers', 'Khách hàng', '☺'],
     ['products', 'Sản phẩm', '◈'], ['messages', 'Tin nhắn & báo giá', '✉'], ['settings', 'Cài đặt & sao lưu', '⚙'],
   ];
-  const SHORT = { today: 'Hôm nay', orders: 'Đơn', customers: 'Khách', products: 'Hàng', messages: 'Tin nhắn' };
+  const SHORT = { chat: 'Trợ lý', today: 'Hôm nay', orders: 'Đơn', customers: 'Khách', products: 'Hàng' };
   function navHtml(short) {
     const d = L.dashboard(S, today());
     const counts = { today: d.followUps.length, orders: d.open };
+    const more = short && !SHORT[UI.tab];
     return NAV.filter((n) => !short || SHORT[n[0]]).map(([id, label, ico]) => `
       <button class="nav-btn ${UI.tab === id ? 'active' : ''}" data-act="tab:${id}" ${UI.tab === id ? 'aria-current="page"' : ''}>
         <span class="ico" aria-hidden="true">${ico}</span><span>${esc(short ? SHORT[id] : label)}</span>${counts[id] ? `<span class="count">${counts[id]}</span>` : ''}
-      </button>`).join('');
+      </button>`).join('') + (short ? `<button class="nav-btn ${more ? 'active' : ''}" data-act="more" aria-haspopup="dialog"><span class="ico" aria-hidden="true">⋯</span><span>Thêm</span></button>` : '');
   }
 
   /* ---------- login (Google + email code) ---------- */
@@ -213,14 +215,66 @@
     const x = session();
     if (SYNC.dirty) await saveNow();
     if (x) { try { await api('logout', { token: x.token }); } catch (e) { /* session is dropped locally anyway */ } }
-    setSession(null); S = null; SYNC.dirty = false; UI.quote = [];
+    setSession(null); S = null; SYNC.dirty = false; UI.quote = []; UI.chat = []; UI.chatDraft = ''; saveChat();
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     $('#main').innerHTML = ''; LOGIN.error = ''; LOGIN.step = 'google';
     showLogin();
   }
 
+  /* ---------- chatbot ---------- */
+  const CHAT_SUGGEST = [
+    'Hôm nay mình nên ưu tiên làm gì?',
+    'Soạn tin chào khách mới hỏi giá sản phẩm bán chạy nhất',
+    'Khách nhắn: "Shop ơi còn hàng không, giá bao nhiêu vậy?" Trả lời giúp mình',
+    'Đơn nào còn nợ tiền? Soạn tin nhắc khéo',
+    'Gợi ý combo / khuyến mãi từ hàng đang bán mà vẫn có lãi',
+  ];
+  function loadChat() { try { const x = JSON.parse(sessionStorage.getItem(CHAT) || '[]'); UI.chat = Array.isArray(x) ? x.slice(-40) : []; } catch (e) { UI.chat = []; } }
+  function saveChat() { try { if (UI.chat.length) sessionStorage.setItem(CHAT, JSON.stringify(UI.chat.slice(-40))); else sessionStorage.removeItem(CHAT); } catch (e) { /* ignore */ } }
+  function chatScroll() { const b = document.getElementById('chatLog'); if (b) b.scrollTop = b.scrollHeight; }
+  async function sendChat(text) {
+    text = String(text || '').trim();
+    if (!text || UI.chatBusy) return;
+    if (text.length > 4000) return toast('Tin nhắn tối đa 4000 ký tự');
+    const x = session(); if (!x) return authExpired();
+    UI.chat.push({ role: 'user', text }); UI.chatDraft = ''; UI.chatBusy = true; saveChat(); render(); chatScroll();
+    try {
+      const history = UI.chat.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, text: m.text }));
+      const r = await api('chat', { token: x.token, messages: history, context: L.chatContext(S, today()) });
+      UI.chat.push({ role: 'assistant', text: r.text });
+      UI.chatUsage = r.limit ? `${r.usedToday}/${r.limit} lượt hôm nay` : '';
+    } catch (e) {
+      if (e.code === 'AUTH_REQUIRED') { UI.chatBusy = false; return authExpired(); }
+      UI.chat.push({ role: 'assistant', text: e.message, error: true });
+    }
+    UI.chatBusy = false; saveChat(); render(); chatScroll();
+    const box = document.getElementById('chatInput'); if (box) box.focus();
+  }
+  function chatPage() {
+    const msgs = UI.chat.map((m, i) => `
+      <div class="bubble ${m.role}${m.error ? ' error' : ''}">
+        <div class="bubble-text">${esc(m.text)}</div>
+        ${m.role === 'assistant' && !m.error ? `<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button>` : ''}
+      </div>`).join('');
+    const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là trợ lý bán hàng của ${esc(S.settings.shopName)}.</b>
+      <p>Mình đọc được sản phẩm, giá, tồn kho, đơn và mẫu tin nhắn của shop (không gửi số điện thoại hay địa chỉ khách). Hỏi bất cứ gì, hoặc dán tin nhắn của khách để mình soạn câu trả lời.</p>
+      <div class="chips">${CHAT_SUGGEST.map((q, i) => `<button class="chip" data-act="chat-suggest:${i}">${esc(q)}</button>`).join('')}</div></div>`;
+    return `
+      <div class="page-head"><div><h1>Trợ lý AI</h1><p>Hỏi đáp, soạn tin nhắn khách, báo giá, gợi ý bán hàng từ dữ liệu của shop</p></div>
+        <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.chat.length ? '<button class="btn ghost" data-act="chat-clear">Cuộc trò chuyện mới</button>' : ''}</div></div>
+      <section class="card chat">
+        <div class="chat-log" id="chatLog" aria-live="polite">${UI.chat.length ? msgs : intro}${UI.chatBusy ? '<div class="bubble assistant typing" role="status">Đang soạn trả lời…</div>' : ''}</div>
+        <form class="chat-form" id="chatForm">
+          <label class="sr-only" for="chatInput">Nhập câu hỏi</label>
+          <textarea id="chatInput" rows="2" maxlength="4000" placeholder="Hỏi trợ lý hoặc dán tin nhắn của khách… (Enter để gửi, Shift+Enter xuống dòng)">${esc(UI.chatDraft)}</textarea>
+          <button class="btn primary" type="submit" ${UI.chatBusy ? 'disabled' : ''}>Gửi</button>
+        </form>
+        <p class="muted small chat-note">Câu trả lời do AI tạo, hãy đọc lại trước khi gửi khách. Cuộc trò chuyện chỉ giữ trong tab này.</p>
+      </section>`;
+  };
+
   /* ---------- pages ---------- */
-  const PAGES = {};
+  const PAGES = { chat: chatPage };
 
   PAGES.today = function () {
     const t = today(), d = L.dashboard(S, t);
@@ -514,7 +568,13 @@
       try { const r = await api('load', { token: session().token }); SYNC.version = r.version; SYNC.dirty = true; saveNow(); }
       catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); }
     },
-    tab: (id) => { UI.tab = id; UI.search = ''; render(); $('#main').focus(); window.scrollTo(0, 0); },
+    'chat-suggest': (i) => sendChat(CHAT_SUGGEST[Number(i)]),
+    'chat-copy': (i) => copy(UI.chat[Number(i)].text),
+    'chat-clear': () => { UI.chat = []; saveChat(); render(); },
+    more: () => openModal('Thêm', `<div class="more-list">${NAV.filter((n) => !SHORT[n[0]]).map(([id, label, ico]) =>
+      `<button type="button" class="nav-btn" data-act="tab:${id}"><span class="ico" aria-hidden="true">${ico}</span><span>${esc(label)}</span></button>`).join('')}
+      <button type="button" class="nav-btn" data-act="logout"><span class="ico" aria-hidden="true">⎋</span><span>Đăng xuất</span></button></div>`, ''),
+    tab: (id) => { if (modal.open) closeModal(); UI.tab = id; UI.search = ''; render(); $('#main').focus(); window.scrollTo(0, 0); },
     close: closeModal,
     'new-order': (cid) => orderModal(null, cid ? { customerId: cid } : {}),
     'new-customer': () => customerModal(null),
@@ -571,6 +631,7 @@
     if (ACT[name]) ACT[name](i < 0 ? '' : act.slice(i + 1));
   });
   document.addEventListener('keydown', (e) => {
+    if (e.target.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); return sendChat(e.target.value); }
     if (e.key === 'Enter' && e.target.matches('tr[data-act]')) e.target.click();
   });
   form.addEventListener('submit', (e) => {
@@ -584,6 +645,7 @@
 
   document.addEventListener('input', (e) => {
     const t = e.target;
+    if (t.id === 'chatInput') { UI.chatDraft = t.value; return; }
     if (t.id === 'search') {
       UI.search = t.value;
       const pos = t.selectionStart; render(); const s = $('#search'); s.focus(); s.setSelectionRange(pos, pos);
@@ -622,6 +684,7 @@
     });
   });
   document.addEventListener('submit', (e) => {
+    if (e.target.id === 'chatForm') { e.preventDefault(); return sendChat($('#chatInput').value); }
     if (e.target.id !== 'codeForm') return;
     e.preventDefault();
     verifyLogin(document.getElementById('otp').value.replace(/\D/g, ''));
@@ -638,6 +701,8 @@
     $('#bottomNav').innerHTML = navHtml(true);
     $('#main').innerHTML = `<div class="topline"><span id="sync"></span></div>` + (PAGES[UI.tab] || PAGES.today)();
     renderSync();
+    if (UI.tab === 'chat') chatScroll();
   }
+  loadChat();
   if (session()) loadFromServer(); else showLogin();
 })();

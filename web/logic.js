@@ -223,8 +223,58 @@
     return s;
   }
 
+  /**
+   * Shop facts sent with each chatbot question (plain text, bounded). Customer phone, address, social
+   * handle and notes are never included: the bot only needs names, channels and what was ordered.
+   */
+  function chatContext(state, today, maxChars = 24000) {
+    const cur = state.settings.currency;
+    const m = (v) => formatMoney(v, cur);
+    const d = dashboard(state, today);
+    const byId = Object.fromEntries(state.customers.map((c) => [c.id, c]));
+    const one = (v, n) => str(v, n).replace(/\s+/g, ' ');
+    const lines = [
+      `Shop: ${one(state.settings.shopName, 60)} · tiền tệ ${cur} · hôm nay ${today}`,
+      `Tháng ${d.month}: doanh thu ${m(d.revenue)}, lãi gộp ${m(d.profit)}, ${d.orders} đơn (${d.doneOrders} hoàn tất), đang mở ${d.open} đơn trị giá ${m(d.pipeline)}, khách còn nợ ${m(d.unpaid)}`,
+      '', 'SẢN PHẨM ĐANG BÁN (tên | mã | nhóm | giá bán | giá vốn | còn có thể bán | ghi chú):',
+    ];
+    const products = state.products.filter((p) => p.active).map((p) => {
+      const avail = int(p.stock) - reservedQty(state, p.id);
+      return `- ${one(p.name, 120)} | ${one(p.sku, 40) || '-'} | ${one(p.category, 60) || '-'} | ${m(p.price)} | ${m(p.cost)} | ${avail} | ${one(p.note, 200) || '-'}`;
+    });
+    const stopped = state.products.filter((p) => !p.active).map((p) => one(p.name, 80));
+    const orders = state.orders.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 40).map((o) => {
+      const t = orderTotals(o), c = byId[o.customerId];
+      return `- ${o.code} | ${o.date || '-'} | ${STATUS_LABEL[o.status]} | ${c ? one(c.name, 60) : 'Khách lẻ'} | ${o.items.map((it) => one(it.name, 60) + ' x' + it.qty).join(', ')} | tổng ${m(t.total)} | còn thu ${m(t.due)}`;
+    });
+    const customers = state.customers.slice(0, 80).map((c) => {
+      const s = customerStats(state, c.id);
+      return `- ${one(c.name, 60)} | ${c.channel} | ${one(c.tags, 80) || '-'} | ${s.orders} đơn, đã mua ${m(s.spent)}${c.nextFollowUp ? ' | hẹn chăm sóc ' + c.nextFollowUp : ''}`;
+    });
+    const templates = state.templates.map((t) => `- ${one(t.title, 60)}: ${one(t.body, 400)}`);
+    const sections = [
+      [lines.pop(), products.length ? products : ['(chưa có sản phẩm)']],
+      ['NGỪNG BÁN:', stopped.length ? [stopped.join(', ')] : []],
+      ['ĐƠN GẦN ĐÂY (mã | ngày | trạng thái | khách | hàng | tổng | còn thu):', orders],
+      ['KHÁCH (tên | kênh | nhãn | lịch sử):', customers],
+      ['MẪU TIN NHẮN CỦA SHOP:', templates],
+    ];
+    let out = lines.join('\n');
+    for (const [title, rows] of sections) {
+      if (!rows.length) continue;
+      let block = '\n\n' + title;
+      for (const r of rows) {
+        if (out.length + block.length + r.length + 40 > maxChars) { block += '\n(… còn nữa, đã lược bớt)'; break; }
+        block += '\n' + r;
+      }
+      if (out.length + block.length > maxChars) break;
+      out += block;
+    }
+    return out.slice(0, maxChars);
+  }
+
   const api = { STATUSES, STATUS_LABEL, OPEN, CHANNELS, CURRENCIES, formatMoney, emptyState, defaultTemplates, nextId, nextOrderCode,
     cleanProduct, cleanCustomer, cleanOrder, orderTotals, setOrderStatus, reservedQty, customerStats, addDays, dashboard,
-    itemsText, fillTemplate, templateContext, parseBackup, backupJson, ordersCsv, sampleState, clone };
+    itemsText, fillTemplate, templateContext, parseBackup, backupJson, ordersCsv, sampleState, clone, chatContext };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SSH = api;
 })(typeof window !== 'undefined' ? window : globalThis);

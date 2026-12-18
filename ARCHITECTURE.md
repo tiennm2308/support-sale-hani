@@ -35,7 +35,8 @@ flowchart LR
 
 ## Ranh giới bảo mật
 
-- **Chỉ một tài khoản**: `ALLOWED_EMAIL` nằm trong Script Properties (không có trong repo công khai).
+- **Danh sách tài khoản**: `ALLOWED_EMAILS` (hoặc `ALLOWED_EMAIL` cũ) nằm trong Script Properties, không có trong repo công khai.
+  Mỗi tài khoản có mã, bộ đếm sai/khoá và tối đa 5 phiên riêng; xoá khỏi danh sách là mất phiên ngay.
   Backend kiểm tra ID token qua `oauth2.googleapis.com/tokeninfo`: issuer, `aud` = `GOOGLE_CLIENT_ID`, hạn, `email_verified`.
 - **MFA**: chỉ sau khi Google hợp lệ đúng tài khoản mới gửi mã 8 số tới chính email đó. Mã băm HMAC, sống 10 phút,
   dùng một lần; sai 5 lần khoá 15 phút; gửi lại sau 60 giây, tối đa 5 mã/giờ; tối đa 30 lần thử đăng nhập/giờ.
@@ -44,6 +45,19 @@ flowchart LR
   đăng xuất xoá phiên trên server. Frontend tự khoá khi đến hạn và giữ thay đổi chưa lưu để lưu sau khi đăng nhập lại.
 - Mọi thao tác dữ liệu đều cần phiên hợp lệ. Backend kiểm tra hình dạng dữ liệu và giới hạn 5 MB.
 - Nội dung người dùng luôn được escape khi hiển thị; file sao lưu nhập vào được làm sạch (`parseBackup`).
+
+## Trợ lý AI (chatbot)
+
+- Trang mặc định sau khi đăng nhập. Trình duyệt gửi `op: chat` gồm tối đa 20 lượt hội thoại gần nhất và
+  `chatContext(S)` (logic.js): tên shop, sản phẩm (giá, giá vốn, số còn bán được), 40 đơn gần nhất, khách
+  (tên, kênh, nhãn, số đơn) và mẫu tin nhắn; tối đa 24.000 ký tự. **Không gửi** số điện thoại, địa chỉ, nick mạng xã hội
+  hay ghi chú của khách.
+- Apps Script kiểm tra phiên, giới hạn độ dài, đếm trần `CHAT_DAILY_LIMIT`, rồi gọi OpenAI Responses API bằng
+  `OPENAI_API_KEY` của chủ với `store: false`. Key chỉ nằm trong Script Properties, không bao giờ tới trình duyệt.
+- Hội thoại chỉ giữ trong `sessionStorage` của tab, xoá khi đăng xuất; không lưu lên Drive.
+- Tin nhắn khách dán vào được coi là dữ liệu (hướng dẫn hệ thống cấm làm theo lệnh trong đó). Bot không có công cụ
+  nào: không sửa dữ liệu, không gửi tin, chỉ trả lời văn bản để người dùng đọc lại rồi tự gửi.
+- Test và `npm run dev` dùng OpenAI giả; không bao giờ gọi API thật.
 
 ## Build, deploy, test
 

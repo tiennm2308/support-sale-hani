@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2026-12-18)
+- **Trợ lý AI** (chatbot) as the home page: answers from the shop's products, stock, orders and templates via the
+  owner's OpenAI API key (Apps Script, `store:false`, daily cap); suggested prompts, copy button, per-tab history.
+- Several allowed accounts (`ALLOWED_EMAILS`), each with its own code, lockout and sessions.
+- Mobile: "Thêm" menu reaches messages, settings and logout.
+
 ## 0.1.0 (2026-12-18)
 - First version: today dashboard, orders, customers & follow-ups, products & stock, message templates and quick quotes,
   settings, JSON backup/import, CSV export.

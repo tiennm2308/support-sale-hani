@@ -68,3 +68,20 @@ test('CSV export has a BOM, quotes fields and labels statuses', () => {
   assert.ok(csv.startsWith('\ufeff"Mã đơn"'));
   assert.match(csv, /"HN-0005".*"Mới"/);
 });
+
+test('chatContext: shop facts for the bot, never phone/address/handle/notes, bounded size', () => {
+  const s = L.sampleState('2099-01-10');
+  s.customers[0].phone = '0900111222'; s.customers[0].address = '1 Sample Street'; s.customers[0].handle = '@secret.handle'; s.customers[0].note = 'private note';
+  const ctx = L.chatContext(s, '2099-01-10');
+  assert.match(ctx, /Shop: Hani/);
+  assert.match(ctx, /SẢN PHẨM ĐANG BÁN/);
+  for (const p of s.products.filter((x) => x.active)) assert.ok(ctx.includes(p.name), p.name);
+  assert.match(ctx, /ĐƠN GẦN ĐÂY/);
+  assert.ok(ctx.includes(s.customers[0].name));
+  for (const secret of ['0900111222', '1 Sample Street', '@secret.handle', 'private note']) assert.ok(!ctx.includes(secret), secret);
+  const big = L.clone(s);
+  for (let i = 0; i < 2000; i++) big.products.push(L.cleanProduct({id: 'x' + i, name: 'Sample product ' + i, price: 1000, stock: 5}));
+  const small = L.chatContext(big, '2099-01-10', 5000);
+  assert.ok(small.length <= 5000);
+  assert.match(small, /lược bớt/);
+});
