@@ -23,7 +23,9 @@ jobs:
         env:
           API_URL: ${{ vars.API_URL }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
-        run: node -e "require('fs').writeFileSync('web/config.js','window.SSH_CONFIG = '+JSON.stringify({apiUrl:process.env.API_URL||'',googleClientId:process.env.GOOGLE_CLIENT_ID||''})+';\n')"
+        run: node -e "require('fs').writeFileSync('web/config.js','window.SSH_CONFIG = '+JSON.stringify({apiUrl:process.env.API_URL||'',googleClientId:process.env.GOOGLE_CLIENT_ID||'',version:process.env.GITHUB_SHA.slice(0,7)})+';\n')"
+      - name: Version asset URLs so phones fetch the new build at once (Pages caches files 10 minutes)
+        run: sed -i -E "s#(src|href)=\"(config\.js|logic\.js|app\.js|styles\.css)\"#\1=\"\2?v=${GITHUB_SHA::7}\"#g" web/index.html && grep -c "?v=" web/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -185,7 +185,7 @@
           <button class="btn primary" ${L2.busy ? 'disabled' : ''}>Xác minh</button></form>
         <div class="gate-links"><button class="btn ghost small" data-act="resend" ${wait ? 'disabled' : ''}>${wait ? `Gửi lại sau ${wait}s` : 'Gửi lại mã'}</button><button class="btn ghost small" data-act="login-restart">Đổi tài khoản</button></div>`}
       ${L2.busy ? '<p class="muted">Đang xử lý…</p>' : ''}${L2.error ? `<p class="gate-error" role="alert">${esc(L2.error)}</p>` : ''}
-      <p class="gate-note">Phiên đăng nhập có hiệu lực 48 giờ, sau đó cần xác minh lại.</p></div>`;
+      <p class="gate-note">Phiên đăng nhập có hiệu lực 48 giờ, sau đó cần xác minh lại.${CFG.version ? ` <span class="muted">· bản ${esc(CFG.version)}</span>` : ''}</p></div>`;
     if (L2.step === 'google') { L2.shown = 'google'; mountGoogle(); return; }
     const i = document.getElementById('otp');
     if (i) {
