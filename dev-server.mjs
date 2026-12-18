@@ -15,7 +15,8 @@ const fakeGemini = ({url, body}) => {
   const web = !!body.tools;
   const t = body.generationConfig.thinkingConfig;
   return {status: 200, body: {candidates: [{finishReason: 'STOP', content: {parts: [{text:
-    `[Trả lời giả từ dev server · ${url.match(/models\/([^:]+)/)[1]}]\nBạn hỏi: “${last.slice(0, 200)}”\nthinking (mức suy nghĩ): ${t.thinkingLevel ?? t.thinkingBudget} · Google Search (tìm web): ${web ? 'có' : 'không'} · nhớ ${body.contents.length - 1} tin trước [Thống kê tháng]\nDữ liệu shop gửi kèm: ${products} dòng.`}]},
+    `[Trả lời giả từ dev server · ${url.match(/models\/([^:]+)/)[1]}]\nBạn hỏi: “${last.slice(0, 200)}”\nthinking (mức suy nghĩ): ${t.thinkingLevel ?? t.thinkingBudget} · Google Search (tìm web): ${web ? 'có' : 'không'} · nhớ ${body.contents.length - 1} tin trước [Thống kê tháng]\nDữ liệu shop gửi kèm: ${products} dòng. Bộ nhớ: ${/BỘ NHỚ DÀI HẠN/.test(sys) ? (sys.match(/^- m\d+ /gm) || []).length + ' mục' : 'tắt'}.` +
+    (/^nhớ giúp/i.test(last) && /BỘ NHỚ DÀI HẠN/.test(sys) ? `\n<<<NHỚ\n+ ${last.replace(/^nhớ giúp( mình)?:\s*/i, '')}\n>>>` : '')}]},
     groundingMetadata: web ? {groundingChunks: [{web: {uri: 'https://example.com/sample-source', title: 'Sample source (giả)'}}]} : {}}]}};
 };
 const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clientId: 'dev-client', llm: fakeGemini});
