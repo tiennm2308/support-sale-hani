@@ -1,0 +1,47 @@
+# Support Sale Hani
+
+Trợ lý bán hàng cho shop online nhỏ: **đơn hàng, khách hàng, lịch chăm sóc khách, sản phẩm & tồn kho,
+mẫu tin nhắn và báo giá nhanh** (sao chép một chạm để dán vào Zalo / Messenger / Instagram).
+
+- Giao diện: trang tĩnh trên GitHub Pages (`web/`), tiếng Việt, dùng tốt trên điện thoại.
+- Đăng nhập 2 lớp: **Google** (chỉ đúng 1 tài khoản được phép) **+ mã 8 số gửi về email** (MFA).
+  Phiên đăng nhập sống **đúng 48 giờ**, hết hạn là phải xác minh lại.
+- Dữ liệu: file JSON riêng tư trong Google Drive của chủ, do backend Apps Script (`gas/`) đọc/ghi;
+  tự sao lưu một bản mỗi ngày, giữ 14 ngày. Không có analytics hay tracker.
+
+## Chức năng
+
+| Trang | Làm gì |
+|---|---|
+| Hôm nay | Doanh thu/lợi nhuận tháng, đơn đang xử lý, khách còn nợ, khách đến hẹn chăm sóc, đơn chậm, bán chạy, sắp hết hàng |
+| Đơn hàng | Tạo đơn nhiều sản phẩm, giảm giá, phí ship, tiền cọc; trạng thái Mới → Đã chốt → Đang giao → Hoàn tất / Huỷ (hoàn tất thì trừ kho và hẹn chăm sóc khách) |
+| Khách hàng | Kênh liên hệ, nick, SĐT, địa chỉ, tag, ghi chú; tổng mua, lịch sử đơn, ngày hẹn chăm sóc |
+| Sản phẩm | Giá bán, giá vốn, lãi/sp, tồn kho, hàng đang giữ cho đơn |
+| Tin nhắn & báo giá | Báo giá nhanh → sao chép hoặc tạo đơn; mẫu tin nhắn với `{ten}`, `{shop}`, `{san_pham}`, `{tong}`, `{ma_don}`, `{da_tra}`, `{con_lai}` |
+| Cài đặt & sao lưu | Tên shop, VND/JPY, số ngày hẹn chăm sóc, ngưỡng sắp hết; tải/nhập file sao lưu, xuất CSV, đăng xuất |
+
+## Phát triển
+
+```bash
+npm test        # unit test logic + backend (Apps Script chạy giả lập trong Node)
+npm run dev     # http://127.0.0.1:8790 — backend giả lập, nút "Dev: đăng nhập thử", mã OTP in ra terminal
+```
+
+Không cần cài package nào (Node ≥ 20). Chỉ dùng dữ liệu mẫu (giả).
+
+## Triển khai (chủ sở hữu làm, một lần)
+
+1. **Backend Apps Script** (tài khoản Google của chủ):
+   - Tạo project mới tại script.google.com, dán `gas/Code.gs` và `gas/appsscript.json` (hoặc `clasp push` từ `gas/`).
+   - Project Settings → Script Properties: `ALLOWED_EMAIL` = email được phép đăng nhập, `GOOGLE_CLIENT_ID` = OAuth client ID ở bước 2.
+   - Deploy → New deployment → Web app: *Execute as: Me*, *Who has access: Anyone*. Cấp quyền (gửi mail, gọi tokeninfo, file Drive do app tạo).
+   - Chép URL `/exec`.
+2. **Google OAuth client** (Google Cloud Console → Credentials → OAuth client ID → Web application):
+   Authorized JavaScript origins: `https://<user>.github.io`. Nếu consent screen đang ở chế độ *Testing*,
+   thêm email được phép vào *Test users*. Chỉ cần scope `openid email profile`.
+3. **GitHub**: Settings → Secrets and variables → Actions → *Variables*: `API_URL` (URL `/exec`), `GOOGLE_CLIENT_ID`.
+   Settings → Pages → Source: *GitHub Actions*. Chạy lại workflow “Test and deploy to GitHub Pages”.
+
+Đăng xuất mọi thiết bị: chạy hàm `revokeAllSessions` trong trình soạn Apps Script.
+
+Xem `ARCHITECTURE.md` cho sơ đồ và ranh giới bảo mật.

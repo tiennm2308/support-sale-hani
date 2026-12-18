@@ -1,0 +1,11 @@
+{
+  "name": "support-sale-hani",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Sales assistant for a small online shop: orders, customers, follow-ups, quotes.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "dev": "node dev-server.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

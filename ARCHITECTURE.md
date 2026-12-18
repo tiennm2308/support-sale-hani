@@ -1,0 +1,52 @@
+# Architecture: Support Sale Hani
+
+```mermaid
+flowchart LR
+  U[Người bán<br/>trình duyệt] -->|tĩnh| P[GitHub Pages<br/>web/]
+  U -->|1. Google Sign-In| G[Google Identity<br/>ID token]
+  U -->|2. POST JSON| A[Apps Script web app<br/>gas/Code.gs]
+  A -->|tokeninfo: chữ ký, aud, email| G
+  A -->|3. mã 8 số| M[(Email của tài khoản được phép)]
+  A -->|đọc/ghi| D[(Drive của chủ:<br/>support-sale-hani-data.json<br/>+ bản sao 14 ngày)]
+  A --> SP[(Script Properties:<br/>cấu hình, phiên đã băm,<br/>giới hạn tần suất)]
+```
+
+## Thành phần
+
+| File | Vai trò |
+|---|---|
+| `web/index.html` | Khung trang, CSP chặt (chỉ Google Sign-In và Apps Script), `noindex`, `no-referrer`. |
+| `web/logic.js` | Logic thuần: tổng đơn, lợi nhuận, trừ/hoàn kho, dashboard, mẫu tin, báo giá, kiểm tra file sao lưu, CSV. Chạy được cả trong Node. |
+| `web/app.js` | Giao diện, màn đăng nhập (Google → mã email), đồng bộ dữ liệu với backend (tự lưu, kiểm tra phiên bản), hết hạn phiên. |
+| `web/styles.css` | Giao diện, mobile-first (thanh điều hướng dưới trên điện thoại). |
+| `web/config.js` | `apiUrl`, `googleClientId`; workflow ghi đè từ biến GitHub khi deploy. |
+| `gas/Code.gs` | API: `config`, `start` (xác minh Google + gửi mã), `verify` (cấp phiên 48h), `status`, `load`, `save`, `logout`. |
+| `gas/appsscript.json` | Web app chạy dưới quyền chủ, truy cập ẩn danh; scope `script.send_mail`, `script.external_request`, `drive.file`. |
+| `tests/` | `logic.test.mjs`, `backend.test.mjs` (Code.gs chạy trong VM với dịch vụ Apps Script giả lập `gas-support.mjs`). |
+| `dev-server.mjs` | Máy chủ thử cục bộ (127.0.0.1) dùng chính `Code.gs` + tài khoản giả. |
+
+## Dữ liệu
+
+- Toàn bộ dữ liệu shop là một file JSON trong Drive của chủ (scope `drive.file`: app chỉ thấy file nó tạo).
+  Lần lưu đầu tiên mỗi ngày giữ lại bản cũ thành `support-sale-hani-backup-YYYY-MM-DD.json` (14 bản).
+- Lưu có kiểm tra phiên bản (`baseVersion`): hai thiết bị sửa cùng lúc sẽ báo xung đột, không ghi đè ngầm.
+- Trình duyệt chỉ giữ token phiên và ngày sao lưu gần nhất trong `localStorage`; dữ liệu shop chỉ nằm trong bộ nhớ.
+- Tiền: số nguyên, đơn vị VND hoặc JPY (cài đặt của shop).
+
+## Ranh giới bảo mật
+
+- **Chỉ một tài khoản**: `ALLOWED_EMAIL` nằm trong Script Properties (không có trong repo công khai).
+  Backend kiểm tra ID token qua `oauth2.googleapis.com/tokeninfo`: issuer, `aud` = `GOOGLE_CLIENT_ID`, hạn, `email_verified`.
+- **MFA**: chỉ sau khi Google hợp lệ đúng tài khoản mới gửi mã 8 số tới chính email đó. Mã băm HMAC, sống 10 phút,
+  dùng một lần; sai 5 lần khoá 15 phút; gửi lại sau 60 giây, tối đa 5 mã/giờ; tối đa 30 lần thử đăng nhập/giờ.
+  Mã không bao giờ trả về trình duyệt hay ghi log.
+- **Phiên**: token ngẫu nhiên 128-bit ×2, server chỉ lưu SHA-256; hết hạn cố định 48 giờ (không gia hạn); tối đa 5 phiên;
+  đăng xuất xoá phiên trên server. Frontend tự khoá khi đến hạn và giữ thay đổi chưa lưu để lưu sau khi đăng nhập lại.
+- Mọi thao tác dữ liệu đều cần phiên hợp lệ. Backend kiểm tra hình dạng dữ liệu và giới hạn 5 MB.
+- Nội dung người dùng luôn được escape khi hiển thị; file sao lưu nhập vào được làm sạch (`parseBackup`).
+
+## Build, deploy, test
+
+- `npm test`: unit test logic và backend. CI chạy test trước khi deploy.
+- Push lên `main` → GitHub Actions ghi `web/config.js` từ biến `API_URL`, `GOOGLE_CLIENT_ID` → deploy Pages.
+- Backend Apps Script do chủ deploy (xem README). AI không chạy `clasp push/deploy`.

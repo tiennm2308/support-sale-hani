@@ -1,0 +1,59 @@
+// In-memory Apps Script services so gas/Code.gs runs in Node (tests and the local dev server).
+import {readFileSync} from 'node:fs';
+import {createHash, createHmac, randomUUID} from 'node:crypto';
+import vm from 'node:vm';
+
+const signed = (buf) => [...buf].map((b) => (b > 127 ? b - 256 : b));
+
+export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test-client', tokens = {}, clock} = {}) {
+  const props = new Map([['ALLOWED_EMAIL', allowedEmail], ['GOOGLE_CLIENT_ID', clientId]]);
+  const mail = [], files = new Map(), fetches = [];
+  let fileSeq = 0, mailQuota = 100;
+  const file = (id) => {
+    const f = files.get(id); if (!f) throw new Error('No file ' + id);
+    return {
+      getId: () => id,
+      getBlob: () => ({getDataAsString: () => f.content}),
+      setContent: (c) => { f.content = c; },
+      setTrashed: (t) => { f.trashed = t; },
+    };
+  };
+  const ctx = {
+    console: {log() {}, error() {}},
+    Date: clock ? class extends Date { constructor(...a) { super(...(a.length ? a : [clock()])); } static now() { return clock(); } } : Date,
+    PropertiesService: {getScriptProperties: () => ({
+      getProperty: (k) => (props.has(k) ? props.get(k) : null),
+      setProperty: (k, v) => { props.set(k, String(v)); },
+    })},
+    LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock() {}})},
+    Utilities: {
+      getUuid: () => randomUUID(),
+      DigestAlgorithm: {SHA_256: 'sha256'}, Charset: {UTF_8: 'utf8'},
+      computeDigest: (alg, v) => signed(createHash('sha256').update(String(v), 'utf8').digest()),
+      computeHmacSha256Signature: (v, k) => signed(createHmac('sha256', k).update(String(v), 'utf8').digest()),
+      formatDate: (d, tz, fmt) => new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10),
+    },
+    MailApp: {getRemainingDailyQuota: () => mailQuota, sendEmail: (m) => { mail.push(m); mailQuota--; }},
+    UrlFetchApp: {fetch: (url) => {
+      fetches.push(url);
+      const tok = decodeURIComponent(url.split('id_token=')[1]);
+      const info = tokens[tok];
+      return {getResponseCode: () => (info ? 200 : 400), getContentText: () => JSON.stringify(info || {error: 'invalid_token'})};
+    }},
+    DriveApp: {
+      createFile: (name, content) => { const id = 'f' + (++fileSeq); files.set(id, {name, content, trashed: false}); return file(id); },
+      getFileById: (id) => file(id),
+    },
+    ContentService: {MimeType: {JSON: 'json'}, createTextOutput: (t) => ({text: t, setMimeType() { return this; }})},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8'), ctx);
+  const call = (req) => JSON.parse(ctx.doPost({postData: {contents: JSON.stringify(req)}}).text);
+  const idToken = (email, extra = {}) => {
+    const t = 'tok-' + randomUUID();
+    tokens[t] = Object.assign({iss: 'https://accounts.google.com', aud: clientId, email, email_verified: 'true', exp: String(Math.floor((clock ? clock() : Date.now()) / 1000) + 3600)}, extra);
+    return t;
+  };
+  const lastCode = () => { const m = mail[mail.length - 1]; return m && m.body.match(/: (\d{8})/)[1]; };
+  return {ctx, call, props, mail, files, fetches, tokens, idToken, lastCode, setMailQuota: (n) => { mailQuota = n; }};
+}

@@ -1,0 +1,33 @@
+// Local preview: serves web/ and runs gas/Code.gs in memory at /api with a fake Google account.
+// The emailed code is printed here instead of being sent. 127.0.0.1 only; synthetic data only.
+import http from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {extname, join, normalize} from 'node:path';
+import {loadBackend} from './tests/gas-support.mjs';
+
+const PORT = Number(process.env.PORT || 8790);
+const DEV_TOKEN = 'dev-id-token-for-local-testing-only';
+const b = loadBackend({allowedEmail: 'hani@example.com', clientId: 'dev-client'});
+b.tokens[DEV_TOKEN] = {iss: 'accounts.google.com', aud: 'dev-client', email: 'hani@example.com', email_verified: 'true', exp: '4102444800'};
+const TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json'};
+const root = new URL('./web/', import.meta.url).pathname;
+
+http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/api' && req.method === 'POST') {
+    let body = ''; for await (const c of req) body += c;
+    const sent = b.mail.length;
+    const out = b.ctx.doPost({postData: {contents: body}}).text;
+    if (b.mail.length > sent) console.log('[dev] email code for', b.mail.at(-1).to, '→', b.lastCode());
+    res.writeHead(200, {'Content-Type': 'application/json'}); return res.end(out);
+  }
+  if (url.pathname === '/__dev/last-code') { res.writeHead(200); return res.end(b.lastCode() || ''); }
+  if (url.pathname === '/config.js') {
+    res.writeHead(200, {'Content-Type': TYPES['.js']});
+    return res.end(`window.SSH_CONFIG = { apiUrl: '/api', googleClientId: '', devLogin: true };`);
+  }
+  const path = normalize(join(root, url.pathname === '/' ? 'index.html' : url.pathname));
+  if (!path.startsWith(root)) { res.writeHead(403); return res.end(); }
+  try { const data = await readFile(path); res.writeHead(200, {'Content-Type': TYPES[extname(path)] || 'application/octet-stream'}); res.end(data); }
+  catch { res.writeHead(404); res.end('Not found'); }
+}).listen(PORT, '127.0.0.1', () => console.log(`Support Sale Hani dev: http://127.0.0.1:${PORT}`));
