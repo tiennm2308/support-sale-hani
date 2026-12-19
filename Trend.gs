@@ -226,8 +226,39 @@ function videoTaskGet_(email, req, now) {
   return out;
 }
 function videoWorkerStatus_(email, now) {
-  var w = vrWorker_();
-  return { worker: vrWorkerState_(now), voice: { sample: !!bigGet_(vsKey_(email)), ready: !!(w && w.ttsSeen && now - w.ttsSeen < VR_ONLINE_MS) } };
+  var w = vrWorker_(), pend = vrPending_(now), state = vrWorkerState_(now);
+  if (w && w.device) state.device = w.device;
+  if (pend) state.pending = { code: pend.code, device: pend.device };
+  return { worker: state, voice: { sample: !!bigGet_(vsKey_(email)), ready: !!(w && w.ttsSeen && now - w.ttsSeen < VR_ONLINE_MS) } };
+}
+/* Connect like a TV sign-in: the Mac worker makes its own secret and sends only its hash with a device name; the
+   page shows "<device> wants to connect, code 123 456" and a signed-in user approves it. One pending request at a
+   time, valid 15 minutes. */
+var VR_PENDING_KEY = 'SSH_VR_PENDING';
+function vrPending_(now) {
+  var raw = prop_(VR_PENDING_KEY), p = raw ? JSON.parse(raw) : null;
+  return p && now - p.created < 15 * 60000 ? p : null;
+}
+function videoWorkerClaim_(req, now) {
+  if (typeof req.hash !== 'string' || !/^[a-f0-9]{64}$/.test(req.hash)) throw err_('BAD_REQUEST', 'Yêu cầu kết nối không hợp lệ.');
+  if (req.action === 'check') {
+    var w = vrWorker_();
+    return { approved: !!(w && same_(w.hash, req.hash)) };
+  }
+  if (req.action !== 'start') throw err_('BAD_REQUEST', 'Lệnh không hợp lệ.');
+  var device = vStr_(req.device, 40).replace(/[^\w .\-'’()]/g, '') || 'Máy Mac';
+  var code = ('000000' + randomCode_()).slice(-6);
+  locked_(function () { setProp_(VR_PENDING_KEY, JSON.stringify({ hash: req.hash, code: code, device: device, created: now })); });
+  return { code: code };
+}
+function videoWorkerApprove_(email, req, now) {
+  return locked_(function () {
+    var p = vrPending_(now);
+    if (!p || typeof req.code !== 'string' || !same_(p.code, req.code)) throw err_('NOT_FOUND', 'Yêu cầu kết nối đã hết hạn. Chạy lại lệnh kết nối trên máy Mac.');
+    setProp_(VR_WORKER_KEY, JSON.stringify({ hash: p.hash, created: now, seen: 0, device: p.device }));
+    PropertiesService.getScriptProperties().deleteProperty(VR_PENDING_KEY);
+    return { worker: { paired: true, online: false, device: p.device } };
+  });
 }
 /** New pairing secret for the Mac worker; replaces the previous one. Only its hash is stored. */
 function videoWorkerPair_(email, now) {
