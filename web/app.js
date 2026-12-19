@@ -261,6 +261,7 @@
     'Đóng vai một khách hàng khó tính để mình luyện tư vấn',
     'Soạn tin cảm ơn khách sau buổi lái thử (tiếng Nhật kính ngữ, kèm dịch)',
     'Khách nói "để tôi suy nghĩ thêm". Mình nên trả lời và theo dõi thế nào?',
+    'Tra trợ cấp (補助金) cho khách: mẫu xe … ở khu vực … (trung ương, tỉnh, thành phố, hạn nộp, giá thực trả) và cách nói với khách',
     'Nhớ giúp mình: ',
   ];
   async function loadChatHistory() {
@@ -529,7 +530,7 @@
       ${list.length ? `<div class="cards">${list.map((c) => `
         <button class="card item-card" data-act="customer:${c.id}">
           <div class="row"><h3>${esc(c.name)}</h3>${c.stats.openStage ? stagePill(c.stats.openStage) : c.stats.delivered ? `<span class="pill done">Đã giao ${c.stats.delivered} xe</span>` : ''}</div>
-          <small class="muted">${esc(c.channel)}${c.tags ? ' · ' + esc(c.tags) : ''}</small>
+          <small class="muted">${c.area ? esc(c.area) + ' · ' : ''}${esc(c.channel)}${c.tags ? ' · ' + esc(c.tags) : ''}</small>
           <small class="${c.nextFollowUp && c.nextFollowUp <= today() ? 'red' : 'muted'}">${c.nextFollowUp ? 'Hẹn liên hệ: ' + fmtDate(c.nextFollowUp) : 'Chưa hẹn liên hệ'}${c.stats.lastActivity ? ' · cập nhật ' + fmtDate(c.stats.lastActivity) : ''}</small>
         </button>`).join('')}</div>` : '<div class="card"><div class="empty"><b>Chưa có khách</b>Thêm khách để theo dõi lái thử, đặt xe và lịch liên hệ.</div></div>'}`;
   };
@@ -643,13 +644,13 @@
       ${field('Tên khách', input('name', c.name, 'required maxlength="120"'), true)}
       ${field('Nguồn khách', `<select name="channel">${L.CHANNELS.map((x) => `<option ${x === c.channel ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`)}${field('Email / LINE', input('handle', c.handle, 'maxlength="120"'))}
       ${field('Điện thoại', input('phone', c.phone, 'type="tel" maxlength="40"'))}${field('Nhãn (gia đình, có xe cũ, doanh nghiệp…)', input('tags', c.tags, 'maxlength="200"'))}
-      ${field('Hẹn liên hệ lại', input('nextFollowUp', c.nextFollowUp, 'type="date"'))}
+      ${field('Khu vực (tỉnh / thành phố, để tra trợ cấp)', input('area', c.area, 'maxlength="80" placeholder="Ví dụ: 東京都世田谷区"'))}${field('Hẹn liên hệ lại', input('nextFollowUp', c.nextFollowUp, 'type="date"'))}
       ${field('Ghi chú (nhu cầu, quãng đường, sạc tại nhà, ngân sách…)', `<textarea name="note" maxlength="2000">${esc(c.note)}</textarea>`, true)}</div>
-      <p class="muted small">Điện thoại, Email/LINE và ghi chú chỉ lưu ở đây, không gửi cho trợ lý AI.</p>
+      <p class="muted small">Điện thoại, Email/LINE và ghi chú chỉ lưu ở đây, không gửi cho trợ lý AI. Khu vực (chỉ tỉnh / thành phố, không ghi số nhà) được gửi để trợ lý tra trợ cấp.</p>
       ${deals.length ? `<ul class="list">${deals.slice(0, 8).map((x) => `<li><div class="grow"><b>${esc(dealModel(x) || x.code)}</b><small>${esc(x.code)}${x.deliveryDate ? ' · giao ' + fmtDate(x.deliveryDate) : x.testDriveDate ? ' · lái thử ' + fmtDate(x.testDriveDate) : ''}</small></div>${stagePill(x.stage)}<button type="button" class="btn small" data-act="deal:${x.id}">Mở</button></li>`).join('')}</ul>` : ''}`,
     `${id ? `<button type="button" class="btn danger left" data-act="del-customer:${id}">Xoá</button><button type="button" class="btn" data-act="msg-customer:${id}">Nhắn tin</button><button type="button" class="btn" data-act="new-deal:${id}">+ Cơ hội</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`,
     () => {
-      const x = L.cleanCustomer({ id: id || L.nextId(S, 'c'), name: val('name'), channel: val('channel'), handle: val('handle'), phone: val('phone'), tags: val('tags'), nextFollowUp: val('nextFollowUp'), note: val('note'), createdAt: id ? c.createdAt : today() });
+      const x = L.cleanCustomer({ id: id || L.nextId(S, 'c'), name: val('name'), channel: val('channel'), handle: val('handle'), phone: val('phone'), tags: val('tags'), area: val('area'), nextFollowUp: val('nextFollowUp'), note: val('note'), createdAt: id ? c.createdAt : today() });
       if (!x.name) return 'Cần tên khách';
       const s = L.clone(S); const i = s.customers.findIndex((y) => y.id === x.id);
       if (i >= 0) s.customers[i] = x; else s.customers.push(x);
@@ -669,12 +670,12 @@
         ${field('Màu / tuỳ chọn thêm', input('config', x.config, 'maxlength="300"'))}
         ${field('Giá (tham khảo)', input('price', x.price || '', 'type="number" min="0" inputmode="numeric" id="dealPrice"'))}${field('Thanh toán', `<select name="payment">${L.PAYMENTS.map((p) => `<option ${p === x.payment ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>`)}
         ${field('Ngày lái thử', input('testDriveDate', x.testDriveDate, 'type="date"'))}${field('Ngày đặt xe', input('orderDate', x.orderDate, 'type="date"'))}
-        ${field('Ngày giao (dự kiến / thực tế)', input('deliveryDate', x.deliveryDate, 'type="date"'))}${field('Trợ cấp ước tính', input('subsidy', x.subsidy || '', 'type="number" min="0" inputmode="numeric"'))}
+        ${field('Ngày giao (dự kiến / thực tế)', input('deliveryDate', x.deliveryDate, 'type="date"'))}${field('Trợ cấp ước tính (tổng các cấp)', input('subsidy', x.subsidy || '', 'type="number" min="0" inputmode="numeric"'))}
         ${field('Xe cũ muốn đổi (nếu có)', input('tradeIn', x.tradeIn, 'maxlength="200"'), true)}
         ${x.stage === 'lost' ? field('Lý do không mua', input('lostReason', x.lostReason, 'maxlength="300"'), true) : ''}
         ${field('Ghi chú (không gửi cho trợ lý AI)', `<textarea name="note" maxlength="2000">${esc(x.note)}</textarea>`, true)}</div>
       <p class="muted small">Giá và trợ cấp chỉ là ước tính; kiểm tra lại trên hệ thống / trang chính thức trước khi báo khách.</p>`,
-    `${id ? `<button type="button" class="btn danger left" data-act="del-deal:${id}">Xoá</button><button type="button" class="btn" data-act="msg-deal:${id}">Tin nhắn</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`,
+    `${id ? `<button type="button" class="btn danger left" data-act="del-deal:${id}">Xoá</button><button type="button" class="btn" data-act="msg-deal:${id}">Tin nhắn</button><button type="button" class="btn" data-act="ask-deal:${id}">Hỏi trợ lý</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`,
     () => {
       const m = model(val('modelId'));
       const y = L.cleanDeal(Object.assign({}, x, {
@@ -738,6 +739,13 @@
       closeModal();
       try { const r = await api('load', { token: session().token }); SYNC.version = r.version; SYNC.dirty = true; saveNow(); }
       catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); }
+    },
+    'ask-deal': (id) => {
+      const x = S.deals.find((y) => y.id === id); if (!x) return;
+      const c = customer(x.customerId);
+      const q = `Khách ${c ? c.name : x.code}${c && c.area ? ' ở ' + c.area : ' (chưa ghi khu vực)'}, ${L.STAGE_LABEL[x.stage]}, mẫu ${dealModel(x) || 'chưa chọn'}${x.price ? ', giá ' + money(x.price) : ''}, thanh toán ${x.payment}. Tra trợ cấp (trung ương, tỉnh, thành phố: số tiền, điều kiện, hạn nộp), tính giá thực trả, và chỉ mình cách nói với khách để chốt bước tiếp theo. `;
+      modal.close(); UI.tab = 'chat'; UI.chatDraft = q; render();
+      const box = $('#chatInput'); if (box) { box.focus(); box.setSelectionRange(q.length, q.length); }
     },
     'chat-suggest': (i) => {
       const q = CHAT_SUGGEST[Number(i)];

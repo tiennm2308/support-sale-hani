@@ -175,6 +175,8 @@ test('chat: needs a session and a key; store:false, reasoning by mode, web searc
   assert.match(sent.instructions, /CÓ CƠ SỞ VÀ CÓ NGUỒN/);
   assert.match(sent.instructions, /giải nghĩa tiếng Việt trong ngoặc/);
   assert.match(sent.instructions, /DỮ LIỆU BÁN HÀNG[\s\S]*Tư vấn viên: Sample/);
+  assert.match(sent.instructions, /Nói với khách thế nào/);
+  assert.match(sent.instructions, /CEV補助金[\s\S]*都道府県[\s\S]*市区町村[\s\S]*hạn nộp/);
   ask(token, {mode: 'instant'});
   assert.equal(b.openaiCalls[1].body.reasoning.effort, 'minimal');
   assert.equal(b.openaiCalls[1].body.tools, undefined);

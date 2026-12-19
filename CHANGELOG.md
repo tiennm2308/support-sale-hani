@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1 (2026-12-19)
+- Assistant coaches how to talk to the customer: every explanation about a customer, product, price or subsidy ends with
+  "🗣 Nói với khách thế nào" (2–4 natural keigo lines with Vietnamese translation, ending in an easy next step).
+- Subsidies (補助金): the assistant checks official sources at three levels (national CEV, prefecture, city) for the
+  customer's area: amount for the model, conditions, deadline and budget status, who applies, net price estimate.
+- Customer "Khu vực" (prefecture / city only, no street address) is sent to the assistant for subsidy lookups;
+  the deal's subsidy estimate is sent too. Deal window: "Hỏi trợ lý" pre-fills a subsidy + talk-track question.
+
 ## 0.5.0 (2026-12-19)
 - Rebuilt for a car sales advisor instead of an online shop: Pipeline (lead → test drive → consultation / quote →
   ordered → delivered / lost) replaces orders; Car models & reference prices (official source + date checked) replace
