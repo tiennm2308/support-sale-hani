@@ -248,7 +248,7 @@
     const x = session();
     if (SYNC.dirty) await saveNow();
     if (x) { try { await api('logout', { token: x.token }); } catch (e) { /* session is dropped locally anyway */ } }
-    setSession(null); videoReset(); Object.assign(V, { request: '', page: '', refs: '', goal: '', research: null, option: -1, pair: '', worker: null, voice: null, music: null, st: {} }); S = null; SYNC.dirty = false; UI.msgCustomer = ''; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
+    setSession(null); videoReset(); Object.assign(V, { request: '', page: '', refs: '', goal: '', research: null, option: -1, pair: '', worker: null, voice: null, music: null, st: {}, clone: { sample: false, ready: false }, consent: false, cloneNote: '' }); S = null; SYNC.dirty = false; UI.msgCustomer = ''; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     $('#main').innerHTML = ''; LOGIN.error = ''; LOGIN.step = 'google';
     showLogin();
@@ -591,7 +591,12 @@
   const V = UI.video = { request: '', aspect: '9:16', seconds: 30, lang: 'ja', palette: 'dark', modelIds: [], phase: 'idle', jobId: '', brief: null, segs: [],
     storyboard: null, images: {}, result: null, error: '', progress: 0,
     page: '', refs: '', goal: '', engine: 'auto', worker: null, pair: '', research: null, option: -1, st: {}, crew: {},
-    voice: null, music: null, musicVol: 0.18, prompter: '' };
+    voice: null, music: null, musicVol: 0.18, prompter: '', clone: { sample: false, ready: false }, consent: false, sampling: null, cloneNote: '' };
+  const SAMPLE_TEXT = {
+    ja: 'こんにちは。電気自動車のある暮らしを、一緒にのんびり考えてみませんか。今日は気軽に、なんでも聞いてくださいね。',
+    en: 'Hello! Have you ever thought about life with an electric car? Feel free to ask me anything today, I am happy to help.',
+    vi: 'Xin chào! Hôm nay mình cùng tìm hiểu cuộc sống với xe điện nhé. Bạn cứ thoải mái hỏi mình bất cứ điều gì.',
+  };
   const VCANVAS = document.createElement('canvas');
   VCANVAS.className = 'video-canvas'; VCANVAS.setAttribute('aria-label', 'Khung xem trước video');
   const VSTATUS = { wait: ['Chờ', ''], queued: ['Chờ Muse', 'amber'], run: ['Đang làm…', 'amber'], done: ['Xong', 'done'], error: ['Lỗi', 'red'] };
@@ -613,10 +618,10 @@
     V.error = e.message || 'Có lỗi.';
   }
   /** One agent step: Muse task (polled) or Gemini now. If Muse fails or the Mac is off, Gemini takes over (engine "auto"). */
-  async function vcall(op, payload, key) {
+  async function vcall(op, payload, key, mac) {
     const x = session(); if (!x) throw Object.assign(new Error('Phiên đăng nhập đã hết hạn.'), { code: 'AUTH_REQUIRED' });
     const run = vRun, set = (o) => { V.st[key] = Object.assign({}, V.st[key], o); render(); };
-    set({ status: 'run', engine: V.engine === 'gemini' ? 'gemini' : '', error: '' });
+    set({ status: 'run', engine: mac ? 'mac' : V.engine === 'gemini' ? 'gemini' : '', error: '' });
     let r = await api(op, Object.assign({ token: x.token, engine: V.engine }, payload));
     if (r.worker) V.worker = r.worker;
     if (r.taskId) {
@@ -628,6 +633,7 @@
         if (g.worker) V.worker = g.worker;
         if (g.status === 'done') { r = g.result; break; }
         if (g.status === 'queued' || g.status === 'working') { set({ status: g.status === 'working' ? 'run' : 'queued', ahead: g.ahead || 0 }); continue; }
+        if (mac) throw new Error(g.error || 'Máy Mac không phản hồi. Kiểm tra worker (chạy với --voice).');
         if (V.engine === 'muse') throw new Error(g.error || 'Muse chưa trả lời. Kiểm tra worker trên máy Mac.');
         set({ status: 'run', engine: 'gemini', note: g.status === 'error' ? 'Muse lỗi, Gemini làm thay' : 'Máy Mac không phản hồi, Gemini làm thay' });
         r = await api(op, Object.assign({ token: x.token, engine: 'gemini' }, payload));
@@ -637,8 +643,8 @@
     set({ status: 'done', engine: r.engine || V.st[key].engine || 'gemini' });
     return r;
   }
-  async function vstep(op, payload, key) {
-    try { return await vcall(op, payload, key); } catch (e) {
+  async function vstep(op, payload, key, mac) {
+    try { return await vcall(op, payload, key, mac); } catch (e) {
       V.st[key] = Object.assign({}, V.st[key], { status: 'error', error: e.message });
       if (e.code === 'AUTH_REQUIRED') authExpired();
       render(); return null;
@@ -648,7 +654,7 @@
   const vContext = () => [L.videoContext(S, V.modelIds), vStyle()].filter(Boolean).join('\n');
   async function videoWorkerStatus() {
     const x = session(); if (!x) return;
-    try { V.worker = (await api('videoWorkerStatus', { token: x.token })).worker; render(); } catch (e) { /* shown as unknown */ }
+    try { const r = await api('videoWorkerStatus', { token: x.token }); V.worker = r.worker; V.clone = r.voice || V.clone; render(); } catch (e) { /* shown as unknown */ }
   }
   async function videoPair() {
     const x = session(); if (!x) return authExpired();
@@ -752,13 +758,65 @@
     } catch (e) { V.error = 'Không đọc được bản thu. Thử lại.'; }
     V.phase = 'ready'; V.prompter = ''; render();
   }
+  /** Own-voice sample for the voice clone: read the sentence shown, 5–20 s, stored only with consent. */
+  async function videoRecordSample() {
+    if (V.sampling) return;
+    if (!V.consent) { V.error = 'Đánh dấu xác nhận đây là giọng của bạn trước khi thu.'; return render(); }
+    if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined') { V.error = 'Trình duyệt này không thu âm được.'; return render(); }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) { V.error = 'Chưa được phép dùng micro. Cho phép micro cho trang này rồi thử lại.'; return render(); }
+    const rec = new MediaRecorder(stream, { audioBitsPerSecond: 48000 }), chunks = [], t0 = performance.now();
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((r) => { rec.onstop = r; });
+    V.sampling = { rec, timer: setTimeout(() => { if (rec.state !== 'inactive') rec.stop(); }, 20000) }; V.error = ''; render();
+    rec.start(); await stopped;
+    clearTimeout(V.sampling.timer); stream.getTracks().forEach((t) => t.stop());
+    const seconds = (performance.now() - t0) / 1000; V.sampling = null;
+    if (seconds < 5) { V.error = 'Mẫu quá ngắn: đọc hết câu (khoảng 8–15 giây).'; return render(); }
+    const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+    const audio = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1]); f.readAsDataURL(blob); });
+    const x = session(); if (!x) return authExpired();
+    try {
+      await api('videoVoiceSample', { token: x.token, audio, mime: blob.type, seconds: Math.min(20, seconds), consent: true });
+      V.clone = Object.assign({}, V.clone, { sample: true }); toast('Đã lưu mẫu giọng');
+    } catch (e) { videoError(e); }
+    render();
+  }
+  async function videoDeleteSample() {
+    const x = session(); if (!x) return authExpired();
+    try { await api('videoVoiceSample', { token: x.token, delete: true }); V.clone = Object.assign({}, V.clone, { sample: false }); toast('Đã xoá mẫu giọng'); } catch (e) { videoError(e); }
+    render();
+  }
+  /** Cloned voice: the Mac speaks each scene's line in the user's voice, styled by the voice director; placed per scene. */
+  async function videoClone() {
+    const sb = V.storyboard; if (!sb) return;
+    const vl = (V.crew.voice && V.crew.voice.lines) || [];
+    const lines = sb.scenes.map((sc, i) => { const l = vl.find((x) => x.scene === i + 1) || {}; return { scene: i + 1, text: sc.narration || '', kana: l.kana || '', style: l.style || '', speed: l.speed || 1 }; }).filter((l) => l.text);
+    if (!lines.length) { V.error = 'Chưa có lời đọc. Chờ trợ lý Giọng đọc hoặc tự nhập lời đọc ở từng cảnh.'; return render(); }
+    V.cloneNote = '';
+    const r = await vstep('videoVoiceClone', { lines, lang: sb.lang }, 'tts', true);
+    if (!r) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC(), tl = L.videoTimeline(sb.scenes);
+      const bufs = await Promise.all(r.clips.map(async (c) => { const bin = Uint8Array.from(atob(c.b64), (ch) => ch.charCodeAt(0)); return ctx.decodeAudioData(bin.buffer); }));
+      const place = L.voicePlacement(tl, r.clips.map((c, k) => ({ scene: c.scene, ms: Math.round(bufs[k].duration * 1000) })));
+      const sr = ctx.sampleRate, total = Math.max(tl.total, ...place.map((p) => p.end)), out = ctx.createBuffer(1, Math.ceil(total * sr), sr), data = out.getChannelData(0);
+      place.forEach((p, k) => { const src = bufs[k].getChannelData(0), off = Math.round(p.at * sr); for (let j = 0; j < src.length && off + j < data.length; j++) data[off + j] += src[j]; });
+      ctx.close();
+      if (V.voice && V.voice.url) URL.revokeObjectURL(V.voice.url);
+      V.voice = { buffer: out, url: URL.createObjectURL(new Blob([L.wavBytes(data, sr)], { type: 'audio/wav' })), label: 'Giọng nhân bản của bạn' };
+      const over = place.filter((p) => p.over > 0.3);
+      V.cloneNote = over.length ? `Lời đọc dài hơn cảnh: ${over.map((p) => `cảnh ${p.scene} (+${p.over}s)`).join(', ')}. Tăng số giây của cảnh đó hoặc rút gọn lời.` : '';
+    } catch (e) { V.error = 'Không ghép được giọng nhân bản: ' + e.message; }
+    render();
+  }
   function videoKit() { return L.videoKitMarkdown(V.storyboard, V.crew, V.research, V.research && V.research.options[V.option]); }
   function videoScript() {
     const sb = V.storyboard, tl = L.videoTimeline(sb.scenes);
     const t = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
     return [sb.title, ''].concat(tl.items.map((it, i) => `[${t(it.start)}–${t(it.end)}] Cảnh ${i + 1}\n${it.scene.narration || it.scene.caption || it.scene.heading}`)).join('\n\n');
   }
-  const engineBadge = (s) => (s && s.engine ? `<span class="pill ${s.engine === 'muse' ? 'brand' : ''}">${s.engine === 'muse' ? 'Muse' : 'Gemini'}</span>` : '');
+  const engineBadge = (s) => (s && s.engine ? `<span class="pill ${s.engine === 'gemini' ? '' : 'brand'}">${s.engine === 'muse' ? 'Muse' : s.engine === 'mac' ? 'Máy Mac' : 'Gemini'}</span>` : '');
   function agentRow(ico, name, task, key, retry) {
     const s = V.st[key] || {}, st = VSTATUS[s.status] ? s.status : 'wait';
     const extra = st === 'queued' && s.ahead ? ` · ${s.ahead} việc đang chờ trước` : '';
@@ -825,6 +883,7 @@
           ${b ? b.segments.map((s, i) => agentRow('🧩', `Mảng ${i + 1} · ${s.role}`, `${s.task} (${s.seconds}s)`, 'seg' + i, `vseg:${i}`)).join('') : ''}
           ${agentRow('🧭', 'Điều phối · ghép & kiểm tra', 'Nối mạch, bỏ trùng, chỉnh thời lượng, kiểm tra quy tắc', 'final', V.segs.length && V.segs.every((s) => s.status === 'done') ? 'vfinal' : '')}
           ${CREW.map(([k, ico, name, task]) => agentRow(ico, name, task, 'crew:' + k, V.storyboard ? `vcrew:${k}` : '')).join('')}
+          ${V.st.tts ? agentRow('🧬', 'Giọng nhân bản', 'Đọc lời từng cảnh bằng giọng của bạn, nhấn nhá theo trợ lý Giọng đọc (máy Mac, vài phút)', 'tts', 'vclone') : ''}
           <li><span class="agent-ico" aria-hidden="true">🎬</span><div class="grow"><b>Dựng video</b><small>Vẽ từng cảnh, ghép giọng & nhạc, ghi thành file trên máy của bạn</small></div><span class="pill ${V.result ? 'done' : V.phase === 'rendering' ? 'amber' : ''}">${V.result ? 'Xong' : V.phase === 'rendering' ? 'Đang dựng…' : 'Chờ'}</span></li>
         </ul></section>`;
     }
@@ -844,9 +903,18 @@
             ${V.result.ext === 'webm' ? '<p class="muted small">Trình duyệt này chỉ xuất WebM. Chrome / Edge mới hoặc Safari xuất MP4 (dễ đăng LINE, Instagram hơn).</p>' : ''}` : ''}
           <h3>Âm thanh</h3>
           <div class="audio-rows">
-            <div><b>Giọng đọc:</b> ${V.voice ? `${esc(V.voice.label)} <audio src="${V.voice.url || ''}" controls></audio> <button class="btn small" data-act="vvoiceclear">Bỏ</button>` : '<span class="muted">chưa có</span>'}
+            <div><b>Giọng đọc:</b> ${V.voice ? `${esc(V.voice.label)} ${V.voice.url ? `<audio src="${V.voice.url}" controls></audio>` : ''} <button class="btn small" data-act="vvoiceclear">Bỏ</button>` : '<span class="muted">chưa có</span>'}
               <div class="actions"><button class="btn small" data-act="vvoice" ${rendering || voicing ? 'disabled' : ''}>🎙 Thu giọng theo video</button><label class="btn small">⬆ Tải file giọng<input type="file" accept="audio/*" data-vaudio="voice" hidden></label></div>
               <p class="muted small">Thu giọng: video chạy im lặng, lời đọc từng cảnh hiện to bên dưới để bạn đọc theo.</p></div>
+            <div class="clone"><b>🧬 Giọng nhân bản:</b> thu một câu ngắn bằng giọng thật, máy Mac đọc phần còn lại bằng giọng của bạn, nhấn nhá theo trend.
+              ${V.clone.sample ? `<p class="small">✓ Đã có mẫu giọng của bạn. <button class="btn small" data-act="vsampledel">Xoá mẫu</button></p>`
+                : `<label class="check small"><input type="checkbox" id="vConsent" ${V.consent ? 'checked' : ''}> Đây là giọng của tôi và tôi đồng ý dùng nó để tạo lời đọc cho video của mình.</label>
+                  <p class="small">Đọc tự nhiên câu sau (8–15 giây):</p><p class="sample-text">${esc(SAMPLE_TEXT[sb.lang] || SAMPLE_TEXT.ja)}</p>
+                  <div class="actions">${V.sampling ? '<button class="btn small primary" data-act="vsamplestop">⏹ Dừng & lưu mẫu</button> <span class="pill amber">Đang thu…</span>' : '<button class="btn small" data-act="vsample">🎙 Thu mẫu giọng</button>'}</div>`}
+              <div class="actions"><button class="btn small primary" data-act="vclone" ${!V.clone.sample || !V.clone.ready || sb.lang === 'vi' || ['queued', 'run'].includes((V.st.tts || {}).status) ? 'disabled' : ''}>🧬 Đọc bằng giọng của tôi</button></div>
+              <p class="muted small">${sb.lang === 'vi' ? 'Giọng nhân bản chưa hỗ trợ tiếng Việt: hãy thu giọng thật.' : V.clone.ready ? 'Máy Mac đang sẵn sàng. Mất khoảng 15 giây xử lý cho mỗi giây giọng nói.' : 'Cần máy Mac chạy worker với --voice. Trong lúc chờ, bạn vẫn thu giọng thật được.'}
+                Mẫu giọng lưu trên máy chủ riêng của bạn đến khi bạn xoá.</p>
+              ${V.cloneNote ? `<p class="small warn-text">${esc(V.cloneNote)}</p>` : ''}</div>
             <div><b>Nhạc nền:</b> ${V.music ? `${esc(V.music.label)} <button class="btn small" data-act="vmusicclear">Bỏ</button>` : '<span class="muted">chưa có</span>'}
               <div class="actions"><label class="btn small">⬆ Chọn file nhạc<input type="file" accept="audio/*" data-vaudio="music" hidden></label>
                 <label class="field inline"><span>Âm lượng nhạc</span><select id="vMusicVol">${opt([[0.1, 'Nhỏ'], [0.18, 'Vừa'], [0.3, 'To']], V.musicVol)}</select></label></div>
@@ -1053,6 +1121,10 @@
     vvoice: () => videoRecordVoice(),
     vvoiceclear: () => { if (V.voice && V.voice.url) URL.revokeObjectURL(V.voice.url); V.voice = null; render(); },
     vmusicclear: () => { V.music = null; render(); },
+    vsample: () => videoRecordSample(),
+    vsamplestop: () => { if (V.sampling && V.sampling.rec.state !== 'inactive') V.sampling.rec.stop(); },
+    vsampledel: () => videoDeleteSample(),
+    vclone: () => videoClone(),
     retry: () => loadFromServer(),
     'dev-google': () => startLogin('dev-id-token-for-local-testing-only'),
     resend: () => startLogin(LOGIN.idToken),
@@ -1198,6 +1270,7 @@
     if (t.id === 'vLang') { V.lang = t.value; return; }
     if (t.id === 'vPalette') { V.palette = t.value; videoStill(); return; }
     if (t.id === 'vEngine') { V.engine = t.value; return; }
+    if (t.id === 'vConsent') { V.consent = t.checked; return; }
     if (t.id === 'vMusicVol') { V.musicVol = Number(t.value); return; }
     if (t.dataset && t.dataset.vaudio && t.files && t.files[0]) {
       const kind = t.dataset.vaudio, f = t.files[0]; t.value = '';

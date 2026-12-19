@@ -35,3 +35,28 @@ test('muse worker: the bridge call keeps only the answer after the per-call mark
   const failing = makeAsk(['node', '-e', 'console.error("Chat input not found"); process.exit(1)', 'x.js'], 10000);
   await assert.rejects(failing('x'), /Cầu nối Muse lỗi \(mã 1\): Chat input not found/);
 });
+
+test('muse worker voice slot: fetches the sample, runs the model script, encodes clips, posts base64; only asks for voice tasks', async () => {
+  const {makeVoice} = await import('../tools/muse-worker.mjs');
+  const {mkdtempSync, writeFileSync} = await import('node:fs');
+  const {join} = await import('node:path');
+  const {tmpdir} = await import('node:os');
+  const d = mkdtempSync(join(tmpdir(), 'fakevoice-'));
+  // fake ffmpeg: copies the -i input to the last argument; fake model: writes one wav per line.
+  writeFileSync(join(d, 'ffmpeg.mjs'), "import {copyFileSync} from 'node:fs'; const a=process.argv.slice(2); copyFileSync(a[a.indexOf('-i')+1], a[a.length-1]);");
+  writeFileSync(join(d, 'model.mjs'), "import {writeFileSync} from 'node:fs'; let s=''; for await (const c of process.stdin) s+=c; const j=JSON.parse(s); const clips=j.lines.map(l=>{const p=j.out+'/scene_'+l.scene+'.wav'; writeFileSync(p, 'wav:'+l.text); return {scene:l.scene, wav:p, seconds:1.5};}); console.log('log line'); console.log(JSON.stringify({clips}));");
+  writeFileSync(join(d, 'ffmpeg'), `#!/bin/sh\nexec node ${join(d, 'ffmpeg.mjs')} "$@"\n`, {mode: 0o755});
+  writeFileSync(join(d, 'node-py'), `#!/bin/sh\nexec node "$@"\n`, {mode: 0o755});
+  const voice = makeVoice({python: join(d, 'node-py'), script: join(d, 'model.mjs'), ffmpeg: join(d, 'ffmpeg'), timeoutMs: 20000});
+  const sent = [];
+  const api = async (body) => {
+    sent.push(body);
+    if (body.action === 'next') return {job: sent.filter((x) => x.action === 'next').length === 1 ? {id: 't1', step: 'tts', tts: {lang: 'ja', lines: [{scene: 1, text: 'あ'}, {scene: 2, text: 'い'}]}} : null};
+    if (body.action === 'sample') return {audio: Buffer.from('sample').toString('base64'), mime: 'audio/webm'};
+    return {status: 'done'};
+  };
+  assert.equal(await runOnce({api, secret: 's', voice, log: () => {}}), true);
+  assert.deepEqual([sent[0].tts, sent[0].only], [true, 'tts']);
+  const done = sent.find((x) => x.action === 'done');
+  assert.deepEqual(JSON.parse(done.text).clips.map((c) => [c.scene, c.ms, Buffer.from(c.b64, 'base64').toString()]), [[1, 1500, 'wav:あ'], [2, 1500, 'wav:い']]);
+});

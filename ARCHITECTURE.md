@@ -124,3 +124,17 @@ flowchart LR
 - Âm thanh: `SSHVideo.play` nhận `audio: {voice, music, musicVolume}` (AudioBuffer), nối qua Web Audio vào loa và vào
   `MediaStreamDestination`; track âm thanh được thêm vào luồng canvas trước khi ghi (MP4 AAC hoặc WebM Opus). Đồng hồ
   vẽ hình theo `AudioContext.currentTime` để hình và tiếng khớp. Thu giọng dùng `getUserMedia` của máy đang mở trang.
+
+## Giọng nhân bản (`gas/Voice.gs`, `tools/voice_clone.py`)
+
+- `videoVoiceSample`: mẫu giọng của chính người dùng (base64 ≤ 200 000 ký tự, 4–30 giây, MIME âm thanh), bắt buộc
+  `consent: true`; lưu chia khối trong Script Properties theo hash email (`SSH_VS_…`), xoá bằng `delete: true`.
+- Bước `tts` có `mac: true`: luôn vào hàng đợi, không bao giờ chạy bằng API. Chỉ nhận khi worker gọi `next` với
+  `tts: true` (slot giọng gọi `only: 'tts'`; các slot Muse không nhận). Worker lấy mẫu bằng `action: 'sample'`,
+  đổi sang WAV 16 kHz (ffmpeg), chạy `voice_clone.py` (Fun-CosyVoice3: `inference_cross_lingual` hoặc `inference_instruct2`
+  với các instruction có sẵn của mô hình), mã hoá từng cảnh AAC 40 kbps, gửi `done`.
+- Kết quả âm thanh để trong CacheService (khối 90 000 ký tự, 6 giờ), không trong Script Properties. Việc `tts` hết hạn
+  sau 40 phút. Trang giải mã từng đoạn, đặt đoạn của cảnh n tại `start + 0.15 s` (`voicePlacement`), cộng vào một
+  AudioBuffer làm giọng đọc rồi ghép vào MP4 như giọng thu thật.
+- Trợ lý Giọng đọc trả thêm `kana` (katakana, `[breath]`, `<strong>`), `style`, `speed` cho từng câu; script chỉ giữ
+  các thẻ mô hình hiểu. Thiếu kana thì fugashi / pykakasi chuyển.

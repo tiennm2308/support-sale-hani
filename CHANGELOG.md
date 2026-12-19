@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (2026-12-19)
+- Cloned voice: the user records a short sample of their own voice (consent checkbox; any device's microphone);
+  the owner's Mac reads every scene's line in that voice with the open-source Fun-CosyVoice3 model
+  (`tools/voice_clone.py`, run by `tools/muse-worker.mjs --voice`), styled per line by the voice director
+  (katakana reading with breaths and emphasis, a style among happy / soft / slow / fast / loud, speed), learned
+  from the trend research. Clips are placed at their scenes and mixed into the MP4; lines that run past their scene
+  are listed. Japanese and English only. Mac-only: no paid API, no Gemini fallback; sample deletable any time.
+
 ## 0.7.0 (2026-12-19)
 - Video studio, Muse first: every agent step (trend research, coordinator plan, each segment, final merge, and the
   new crew) runs on Muse through the owner's Mac worker (`tools/muse-worker.mjs`, which drives the local

@@ -12,13 +12,15 @@
 //   node tools/muse-worker.mjs --once           take at most one task, then exit
 //   node tools/muse-worker.mjs --setup-slots 3  prepare 3 slots (prints the one-time Muse login for each new one)
 //   node tools/muse-worker.mjs --slots 3        run 3 tasks in parallel (default: the slots prepared)
+//   node tools/muse-worker.mjs --voice          also run the voice clone (one task at a time, CPU heavy):
+//        tools/voice_clone.py with Fun-CosyVoice3 in ~/AI-Workspace/tools/voice-clone (see README), plus ffmpeg
 //
 // The pairing code is kept in ~/.config/support-sale-hani/muse-worker.json (mode 600), never in the repo.
 // It is not a LaunchAgent: start it yourself when you want Muse to work.
 // MUSE_CMD='["/path/python","/path/server.py"]' overrides the bridge command (tests use a fake).
 import {spawn} from 'node:child_process';
-import {readFileSync, writeFileSync, mkdirSync, chmodSync} from 'node:fs';
-import {homedir} from 'node:os';
+import {readFileSync, writeFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync, existsSync} from 'node:fs';
+import {homedir, tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -29,6 +31,49 @@ const MAX_SLOTS = 6;
 const BRIDGE = join(homedir(), 'AI-Workspace', 'muse-web-mcp');
 const DEFAULT_CMD = [join(BRIDGE, '.venv', 'bin', 'python'), join(BRIDGE, 'server.py')];
 const POLL_MS = 10_000;
+const HERE = dirname(fileURLToPath(import.meta.url));
+const VOICE_HOME = join(homedir(), 'AI-Workspace', 'tools', 'voice-clone');
+const VOICE = {
+  python: process.env.VOICE_PY || join(VOICE_HOME, '.venv', 'bin', 'python'),
+  script: process.env.VOICE_SCRIPT || join(HERE, 'voice_clone.py'),
+  ffmpeg: process.env.FFMPEG || '/usr/local/bin/ffmpeg',
+  timeoutMs: 35 * 60_000,
+};
+const MIME_EXT = {'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/mpeg': 'mp3'};
+
+function run(cmd, args, {input, timeoutMs = 120_000, env} = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, {stdio: ['pipe', 'pipe', 'pipe'], env: Object.assign({}, process.env, env)});
+    let out = '', err = '';
+    child.stdout.on('data', (c) => { out += c; });
+    child.stderr.on('data', (c) => { err += c; });
+    const timer = setTimeout(() => { child.kill('SIGTERM'); reject(new Error(`${cmd.split('/').pop()} quá thời gian`)); }, timeoutMs);
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve(out) : reject(new Error(`${cmd.split('/').pop()} lỗi (mã ${code}): ${err.trim().split('\n').slice(-2).join(' ').slice(0, 200)}`)); });
+    child.stdin.end(input || '');
+  });
+}
+export function voiceAvailable(v = VOICE) { return existsSync(v.python) && existsSync(v.script) && existsSync(v.ffmpeg); }
+/** Voice clone task: fetch the user's sample, run the local model, return {clips: [{scene, ms, b64 (AAC)}]} as text. */
+export function makeVoice(v = VOICE) {
+  return async (job, api, secret) => {
+    const dir = mkdtempSync(join(tmpdir(), 'hani-voice-'));
+    try {
+      const smp = await api({op: 'videoWorker', secret, action: 'sample', id: job.id});
+      const raw = join(dir, 'sample.' + (MIME_EXT[smp.mime] || 'webm')), wav = join(dir, 'sample.wav');
+      writeFileSync(raw, Buffer.from(smp.audio, 'base64'));
+      await run(v.ffmpeg, ['-loglevel', 'error', '-y', '-i', raw, '-t', '20', '-ar', '16000', '-ac', '1', wav]);
+      const res = JSON.parse((await run(v.python, [v.script], {input: JSON.stringify({sample: wav, out: dir, lang: job.tts.lang, lines: job.tts.lines}), timeoutMs: v.timeoutMs})).trim().split('\n').pop());
+      const clips = [];
+      for (const c of res.clips) {
+        const m4a = c.wav.replace(/\.wav$/, '.m4a');
+        await run(v.ffmpeg, ['-loglevel', 'error', '-y', '-i', c.wav, '-c:a', 'aac', '-b:a', '40k', '-ac', '1', m4a]);
+        clips.push({scene: c.scene, ms: Math.round(c.seconds * 1000), b64: readFileSync(m4a).toString('base64')});
+      }
+      return JSON.stringify({clips});
+    } finally { rmSync(dir, {recursive: true, force: true}); }
+  };
+}
 const MUSE_TIMEOUT_MS = 8 * 60_000;
 
 /** Pairing code (base64url JSON {u, s}) → {url, secret}. Only Apps Script /exec URLs, or the local dev server. */
@@ -71,13 +116,13 @@ export function makeAsk(cmd = DEFAULT_CMD, timeoutMs = MUSE_TIMEOUT_MS, env = {}
 }
 
 /** Take one task; returns false when the queue is empty. Prompts and answers are not logged (they hold the profile). */
-export async function runOnce({api, secret, ask, log = console.log, slot = 1}) {
-  const r = await api({op: 'videoWorker', secret, action: 'next'});
+export async function runOnce({api, secret, ask, voice, log = console.log, slot = 1}) {
+  const r = await api(Object.assign({op: 'videoWorker', secret, action: 'next'}, voice ? {tts: true, only: 'tts'} : {}));
   if (!r.job) return false;
   const t0 = Date.now();
-  log(`[slot ${slot}] → ${r.job.step} ${r.job.id}: hỏi Muse…`);
+  log(`[slot ${slot}] → ${r.job.step} ${r.job.id}: ${r.job.step === 'tts' ? 'tạo giọng nhân bản (vài phút)…' : 'hỏi Muse…'}`);
   let text;
-  try { text = await ask(r.job.prompt); } catch (e) {
+  try { text = r.job.step === 'tts' ? await voice(r.job, api, secret) : await ask(r.job.prompt); } catch (e) {
     log(`[slot ${slot}] ✗ ${r.job.id}: ${e.message}`);
     await api({op: 'videoWorker', secret, action: 'fail', id: r.job.id, error: String(e.message).slice(0, 200)});
     return true;
@@ -124,8 +169,10 @@ async function main(argv) {
   const si = argv.indexOf('--slots');
   const slots = Math.max(1, Math.min(MAX_SLOTS, Number(si >= 0 ? argv[si + 1] : cfg.slots) || 1));
   const ctx = (k) => ({api, secret: cfg.secret, ask: makeAsk(cmd, MUSE_TIMEOUT_MS, slotEnv(k)), slot: k});
+  const withVoice = argv.includes('--voice');
+  if (withVoice && !voiceAvailable()) { console.error(`Chưa cài giọng nhân bản: cần ${VOICE.python}, ${VOICE.script} và ffmpeg (xem README).`); process.exit(2); }
   if (argv.includes('--once')) { await runOnce(ctx(1)); return; }
-  console.log(`Muse worker đang chạy với ${slots} slot song song (Ctrl+C để dừng).`);
+  console.log(`Muse worker đang chạy với ${slots} slot song song${withVoice ? ' + 1 slot giọng nhân bản' : ''} (Ctrl+C để dừng).`);
   const loop = async (k) => {
     await new Promise((r) => setTimeout(r, (k - 1) * 1500)); // stagger so slots don't poll at the same instant
     for (;;) {
@@ -137,7 +184,18 @@ async function main(argv) {
       if (!busy) await new Promise((r) => setTimeout(r, POLL_MS));
     }
   };
-  await Promise.all(Array.from({length: slots}, (_, i) => loop(i + 1)));
+  const voiceLoop = async () => {
+    const vctx = {api, secret: cfg.secret, voice: makeVoice(), slot: 'giọng'};
+    for (;;) {
+      let busy = false;
+      try { busy = await runOnce(vctx); } catch (e) {
+        if (e.code === 'AUTH_REQUIRED') { console.error(e.message); process.exit(3); }
+        console.error(`[giọng] lỗi tạm thời: ${e.message}`);
+      }
+      if (!busy) await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+  };
+  await Promise.all(Array.from({length: slots}, (_, i) => loop(i + 1)).concat(withVoice ? [voiceLoop()] : []));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2)).catch((e) => { console.error(e.message); process.exit(1); });

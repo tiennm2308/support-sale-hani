@@ -8,8 +8,8 @@ const RESEARCH = {page: {name: 'Sample EV Page (giả)', summary: 'Video dọc 1
     {title: 'Hỏi nhanh (giả)', concept: '3 câu khách hay hỏi', hook: 'EVってどうなの？', format: 'Q&A', beats: ['Sạc', 'Quãng đường', 'Giá'], why: 'Giải đáp nhanh', seconds: 30, effort: 'dễ'}],
   cautions: ['Số liệu giả của dev server'], sources: [{title: 'Sample source (giả)', url: 'https://example.com/sample-source'}]};
 const CREW = {
-  'ĐẠO DIỄN GIỌNG ĐỌC': {direction: 'Giọng ấm, chậm rãi, ngừng nhẹ trước con số (giả)', lines: [{scene: 1, text: 'ガソリン代、気になりませんか？', vi: 'Tiền xăng có làm bạn bận tâm?', tip: 'Nhấn "気になりませんか"'},
-    {scene: 2, text: '自宅で充電、静かで快適です。', vi: 'Sạc tại nhà, êm và thoải mái.', tip: 'Đọc vui'}]},
+  'ĐẠO DIỄN GIỌNG ĐỌC': {direction: 'Giọng ấm, chậm rãi, ngừng nhẹ trước con số (giả)', lines: [{scene: 1, text: 'ガソリン代、気になりませんか？', vi: 'Tiền xăng có làm bạn bận tâm?', tip: 'Nhấn "気になりませんか"', kana: 'ガソリン ダイ、[breath]<strong>キ ニ</strong> ナリ マセ ン カ？', style: '', speed: 1},
+    {scene: 2, text: '自宅で充電、静かで快適です。', vi: 'Sạc tại nhà, êm và thoải mái.', tip: 'Đọc vui', kana: 'ジタク デ ジュウデン、シズカ デ カイテキ デス。', style: 'happy', speed: 1.05}]},
   'ĐẠO DIỄN HÌNH ẢNH': {gear: 'Điện thoại 4K 30fps, gimbal nếu có (giả)', shots: [{scene: 1, shot: 'Cột xăng nhìn từ trong xe', angle: 'Ngang tầm mắt', move: 'Lia chậm', place: 'Trạm xăng', props: '', tip: 'Quay buổi sáng'},
     {scene: 2, shot: 'Cắm sạc tại nhà', angle: 'Cận cảnh', move: 'Đứng yên', place: 'Garage', props: 'Cáp sạc', tip: 'Ánh sáng tự nhiên'}], broll: ['Bánh xe lăn', 'Màn hình xe']},
   'PHỤ TRÁCH ÂM THANH': {music: {mood: 'Tươi sáng (giả)', bpm: '105', search: ['upbeat morning', 'acoustic pop'], why: 'Hợp nhịp POV'}, cues: [{scene: 1, sfx: 'Tiếng chim buổi sáng'}], mix: 'Nhạc thấp hơn giọng 12 dB'},

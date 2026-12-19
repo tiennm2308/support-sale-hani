@@ -426,6 +426,25 @@
     if (src.length) out.push('', '## Nguồn', ...src.map((s) => `- ${s.title || s.url}: ${s.url}`));
     return out.join('\n') + '\n';
   }
+  /** Where each cloned line goes: 0.15 s after its scene starts; `over` = seconds it runs past the scene. */
+  function voicePlacement(timeline, clips) {
+    return (clips || []).map((c) => {
+      const it = timeline.items[c.scene - 1];
+      if (!it) return null;
+      const at = it.start + 0.15, end = at + c.ms / 1000;
+      return { scene: c.scene, at, end, over: Math.max(0, Math.round((end - it.end) * 10) / 10) };
+    }).filter(Boolean);
+  }
+  /** Mono float samples → 16-bit PCM WAV bytes (for previewing the assembled voice). */
+  function wavBytes(samples, rate) {
+    const n = samples.length, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+    v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, 'data'); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) { const x = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+    return new Uint8Array(buf);
+  }
   /** Context sent to the video agents: the chosen car models only (no customer data). */
   function videoContext(state, modelIds) {
     const m = (v) => formatMoney(v, state.settings.currency);
@@ -438,6 +457,6 @@
   const api = { STAGES, STAGE_LABEL, OPEN, CHANNELS, PAYMENTS, CURRENCIES, FORMAT_VERSION, formatMoney, jaDate, emptyState, defaultTemplates, nextId,
     nextDealCode, cleanModel, cleanCustomer, cleanDeal, setDealStage, customerStats, addDays, dashboard, fillTemplate, templateContext,
     migrateV1, parseBackup, backupJson, dealsCsv, sampleState, clone, chatContext, brief,
-    videoSize, videoTimeline, videoSceneAt, wrapText, videoMime, videoContext, researchRequest, researchStyle, pairCode, applyVoice, videoKitMarkdown };
+    videoSize, videoTimeline, videoSceneAt, wrapText, videoMime, videoContext, researchRequest, researchStyle, pairCode, applyVoice, videoKitMarkdown, voicePlacement, wavBytes };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SSH = api;
 })(typeof window !== 'undefined' ? window : globalThis);
