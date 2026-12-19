@@ -9,6 +9,7 @@
   const PALETTES = {
     dark: { label: 'Tối sang trọng', bg1: '#0b1220', bg2: '#1c2536', ink: '#ffffff', sub: '#c9d3e1', accent: '#e8304f', card: 'rgba(255,255,255,0.08)', cap: 'rgba(0,0,0,0.55)' },
     light: { label: 'Trắng tối giản', bg1: '#ffffff', bg2: '#eef1f6', ink: '#111827', sub: '#4b5563', accent: '#c2185b', card: 'rgba(17,24,39,0.06)', cap: 'rgba(17,24,39,0.78)' },
+    redblack: { label: 'Đỏ đen · Hani', flat: true, bg1: '#171a20', bg2: '#0b0c0f', ink: '#ffffff', sub: '#c9cacc', accent: '#e31937', card: 'rgba(255,255,255,0.07)', cap: 'rgba(0,0,0,0.6)' },
     rose: { label: 'Hồng Hani', bg1: '#3a0b1f', bg2: '#80204a', ink: '#ffffff', sub: '#fbd3e4', accent: '#ffb3c7', card: 'rgba(255,255,255,0.10)', cap: 'rgba(0,0,0,0.45)' },
   };
   const ease = (x) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
@@ -36,12 +37,19 @@
       const g = ctx.createLinearGradient(0, 0, W * 0.3, H);
       g.addColorStop(0, P.bg1); g.addColorStop(1, P.bg2);
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      if (P.flat) { // flat and minimal: a thin red rule and a spaced HANI wordmark, no blobs
+        ctx.fillStyle = P.accent; ctx.fillRect(0, 0, W, 6 * U);
+        ctx.save(); ctx.font = `600 ${Math.round(30 * U)}px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+        if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(14 * U)}px`;
+        ctx.fillText('HANI', pad, H * 0.06); ctx.restore();
+        return;
+      }
       ctx.save(); ctx.globalAlpha = 0.18; ctx.fillStyle = P.accent;
       ctx.beginPath(); ctx.arc(W * (0.85 + 0.05 * Math.sin(t / 3)), H * (0.18 + 0.03 * Math.cos(t / 4)), W * 0.38, 0, Math.PI * 2); ctx.fill();
       ctx.globalAlpha = 0.10; ctx.beginPath(); ctx.arc(W * 0.1, H * (0.9 - 0.03 * Math.sin(t / 5)), W * 0.3, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
-    function bar(x, y, w, h, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); }
+    function bar(x, y, w, h, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, P.flat ? Math.min(r, 6 * U) : r); ctx.fill(); }
     function countUp(value, k) {
       const m = String(value).match(/^(\D*)([\d,.]+)(.*)$/);
       if (!m || k >= 1) return value;

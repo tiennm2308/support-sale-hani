@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3 (2026-12-20)
+- Video colour "Đỏ đen · Hani": black background, red accent, flat cards with square corners, a thin red rule
+  and a spaced HANI wordmark on every frame.
+
 ## 0.8.2 (2026-12-20)
 - Theme "Đỏ đen · Hani" (Cài đặt → Giao diện, per device): red, black and white, flat, dark sidebar with a
   letter-spaced HANI wordmark (also on the mobile top bar), dark bottom navigation. The pink theme stays the default.
