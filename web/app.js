@@ -248,7 +248,7 @@
     const x = session();
     if (SYNC.dirty) await saveNow();
     if (x) { try { await api('logout', { token: x.token }); } catch (e) { /* session is dropped locally anyway */ } }
-    setSession(null); videoReset(); V.request = ''; S = null; SYNC.dirty = false; UI.msgCustomer = ''; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
+    setSession(null); videoReset(); Object.assign(V, { request: '', page: '', refs: '', goal: '', research: null, option: -1, pair: '', worker: null, voice: null, music: null, st: {} }); S = null; SYNC.dirty = false; UI.msgCustomer = ''; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     $('#main').innerHTML = ''; LOGIN.error = ''; LOGIN.step = 'google';
     showLogin();
@@ -283,7 +283,10 @@
     if (/^(tạo|làm|dựng)\s+(một\s+|1\s+|cái\s+)?video\b/i.test(text)) {
       // Video requests go to the studio: coordinator + segment agents + merge, then render.
       UI.chatDraft = ''; V.request = text.replace(/^(tạo|làm|dựng)\s+(một\s+|1\s+|cái\s+)?video\s*[:：]?\s*/i, '') || text;
-      UI.tab = 'video'; if (vBusy()) return render(); return videoStart();
+      const page = (V.request.match(/https?:\/\/(?:[\w-]+\.)*(?:facebook\.com|fb\.watch|fb\.com)\/\S+/i) || [])[0];
+      UI.tab = 'video'; if (vBusy() || vResearching()) return render();
+      if (page) { V.page = page; V.goal = V.request.replace(page, '').replace(/\s+/g, ' ').trim(); V.request = ''; return videoResearch(); } // a page to follow: research first
+      return videoStart();
     }
     const x = session(); if (!x) return authExpired();
     UI.chat.push({ role: 'user', text, mode: UI.chatMode }); UI.chatDraft = ''; UI.chatBusy = true; render(); chatScroll();
@@ -583,137 +586,298 @@
       </div>`;
   };
 
-  /* ---------- video studio: coordinator → one agent per segment (parallel) → coordinator merge → canvas → file ---------- */
+  /* ---------- video studio: trend research → coordinator → one agent per segment → coordinator merge → crew → file ----------
+     Every step runs on Muse (the owner's Mac worker) when it is online; otherwise, or when Muse fails, on Gemini. */
   const V = UI.video = { request: '', aspect: '9:16', seconds: 30, lang: 'ja', palette: 'dark', modelIds: [], phase: 'idle', jobId: '', brief: null, segs: [],
-    storyboard: null, images: {}, result: null, error: '', progress: 0 };
+    storyboard: null, images: {}, result: null, error: '', progress: 0,
+    page: '', refs: '', goal: '', engine: 'auto', worker: null, pair: '', research: null, option: -1, st: {}, crew: {},
+    voice: null, music: null, musicVol: 0.18, prompter: '' };
   const VCANVAS = document.createElement('canvas');
   VCANVAS.className = 'video-canvas'; VCANVAS.setAttribute('aria-label', 'Khung xem trước video');
-  const VSTATUS = { wait: ['Chờ', ''], run: ['Đang làm…', 'amber'], done: ['Xong', 'done'], error: ['Lỗi', 'red'] };
-  const vBusy = () => ['plan', 'segments', 'final', 'rendering'].includes(V.phase);
+  const VSTATUS = { wait: ['Chờ', ''], queued: ['Chờ Muse', 'amber'], run: ['Đang làm…', 'amber'], done: ['Xong', 'done'], error: ['Lỗi', 'red'] };
+  const CREW = [['voice', '🎙', 'Giọng đọc', 'Lời đọc từng cảnh khớp thời lượng, cách đọc'], ['shots', '🎥', 'Phân cảnh quay', 'Quay gì, góc máy, địa điểm, đạo cụ'],
+    ['sound', '🎵', 'Âm thanh', 'Nhạc hợp trend, hiệu ứng, cách mix'], ['post', '📣', 'Đăng bài', 'Chú thích, hashtag, giờ đăng, ảnh bìa']];
+  const vBusy = () => ['plan', 'segments', 'final', 'rendering', 'voicing'].includes(V.phase);
+  const vResearching = () => ['queued', 'run'].includes((V.st.research || {}).status);
+  const vsleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let vRun = 0; // bumps on reset so old polls stop
   function videoReset() {
-    SSHVideo.stop();
+    SSHVideo.stop(); vRun++;
     if (V.result) URL.revokeObjectURL(V.result.url);
-    Object.values(V.images).forEach((img) => URL.revokeObjectURL(img.src));
-    Object.assign(V, { phase: 'idle', jobId: '', brief: null, segs: [], storyboard: null, images: {}, result: null, error: '', progress: 0 });
+    Object.values(V.images).forEach((m) => URL.revokeObjectURL(m.src));
+    Object.assign(V, { phase: 'idle', jobId: '', brief: null, segs: [], storyboard: null, images: {}, result: null, error: '', progress: 0, crew: {}, prompter: '' });
+    Object.keys(V.st).filter((k) => k !== 'research').forEach((k) => delete V.st[k]);
   }
   function videoError(e) {
     if (e.code === 'AUTH_REQUIRED') return authExpired();
     V.error = e.message || 'Có lỗi.';
   }
-  async function videoRunSeg(i) {
+  /** One agent step: Muse task (polled) or Gemini now. If Muse fails or the Mac is off, Gemini takes over (engine "auto"). */
+  async function vcall(op, payload, key) {
+    const x = session(); if (!x) throw Object.assign(new Error('Phiên đăng nhập đã hết hạn.'), { code: 'AUTH_REQUIRED' });
+    const run = vRun, set = (o) => { V.st[key] = Object.assign({}, V.st[key], o); render(); };
+    set({ status: 'run', engine: V.engine === 'gemini' ? 'gemini' : '', error: '' });
+    let r = await api(op, Object.assign({ token: x.token, engine: V.engine }, payload));
+    if (r.worker) V.worker = r.worker;
+    if (r.taskId) {
+      set({ status: 'queued', engine: 'muse' });
+      for (;;) {
+        await vsleep(4000);
+        if (run !== vRun) throw new Error('Đã huỷ.');
+        const g = await api('videoTaskGet', { token: x.token, id: r.taskId });
+        if (g.worker) V.worker = g.worker;
+        if (g.status === 'done') { r = g.result; break; }
+        if (g.status === 'queued' || g.status === 'working') { set({ status: g.status === 'working' ? 'run' : 'queued', ahead: g.ahead || 0 }); continue; }
+        if (V.engine === 'muse') throw new Error(g.error || 'Muse chưa trả lời. Kiểm tra worker trên máy Mac.');
+        set({ status: 'run', engine: 'gemini', note: g.status === 'error' ? 'Muse lỗi, Gemini làm thay' : 'Máy Mac không phản hồi, Gemini làm thay' });
+        r = await api(op, Object.assign({ token: x.token, engine: 'gemini' }, payload));
+        break;
+      }
+    }
+    set({ status: 'done', engine: r.engine || V.st[key].engine || 'gemini' });
+    return r;
+  }
+  async function vstep(op, payload, key) {
+    try { return await vcall(op, payload, key); } catch (e) {
+      V.st[key] = Object.assign({}, V.st[key], { status: 'error', error: e.message });
+      if (e.code === 'AUTH_REQUIRED') authExpired();
+      render(); return null;
+    }
+  }
+  const vStyle = () => (V.research ? L.researchStyle(V.research, V.research.options[V.option]) : '');
+  const vContext = () => [L.videoContext(S, V.modelIds), vStyle()].filter(Boolean).join('\n');
+  async function videoWorkerStatus() {
+    const x = session(); if (!x) return;
+    try { V.worker = (await api('videoWorkerStatus', { token: x.token })).worker; render(); } catch (e) { /* shown as unknown */ }
+  }
+  async function videoPair() {
     const x = session(); if (!x) return authExpired();
-    V.segs[i] = { status: 'run' }; render();
     try {
-      const r = await api('videoSegment', { token: x.token, jobId: V.jobId, index: i });
-      V.segs[i] = { status: 'done', result: r };
-    } catch (e) { V.segs[i] = { status: 'error', error: e.message }; if (e.code === 'AUTH_REQUIRED') authExpired(); }
+      const r = await api('videoWorkerPair', { token: x.token });
+      V.pair = L.pairCode(new URL(CFG.apiUrl, location.href).href, r.secret); V.worker = { paired: true, online: false }; render();
+    } catch (e) { videoError(e); render(); }
+  }
+  async function videoResearch() {
+    if (vResearching()) return;
+    if (!V.page.trim() && !V.goal.trim()) { V.error = 'Nhập page muốn làm theo hoặc mục tiêu video.'; return render(); }
+    V.error = ''; V.research = null; V.option = -1;
+    const r = await vstep('videoResearch', { page: V.page.trim(), refs: V.refs.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 5), goal: V.goal.trim(),
+      lang: V.lang, seconds: V.seconds, aspect: V.aspect, context: L.videoContext(S, V.modelIds) }, 'research');
+    if (r) { V.research = r.research; render(); }
+  }
+  function videoChoose(i) {
+    const o = V.research && V.research.options[i]; if (!o || vBusy()) return;
+    V.option = i; V.request = L.researchRequest(o, V.goal);
+    V.seconds = [15, 30, 45, 60].reduce((a, b) => (Math.abs(b - o.seconds) < Math.abs(a - o.seconds) ? b : a), 30);
+    return videoStart();
+  }
+  async function videoRunSeg(i) {
+    V.segs[i] = { status: 'run' };
+    const r = await vstep('videoSegment', { jobId: V.jobId, index: i }, 'seg' + i);
+    V.segs[i] = r ? { status: 'done', result: r } : { status: 'error', error: (V.st['seg' + i] || {}).error };
+    render();
+  }
+  async function videoCrew(kind) {
+    const r = await vstep('videoCrew', { kind, storyboard: V.storyboard, style: vStyle(), context: L.videoContext(S, V.modelIds) }, 'crew:' + kind);
+    if (!r) return;
+    V.crew[kind] = r.result;
+    if (kind === 'voice') V.storyboard = L.applyVoice(V.storyboard, r.result);
     render();
   }
   async function videoFinal() {
-    const x = session(); if (!x) return authExpired();
-    V.phase = 'final'; render();
-    try {
-      const r = await api('videoFinal', { token: x.token, jobId: V.jobId });
-      V.storyboard = r.storyboard; V.phase = 'ready'; V.error = '';
-    } catch (e) { V.phase = 'segments'; videoError(e); }
+    V.phase = 'final';
+    const r = await vstep('videoFinal', { jobId: V.jobId }, 'final');
+    if (!r) { V.phase = 'segments'; return render(); }
+    V.storyboard = r.storyboard; V.phase = 'ready'; V.error = '';
     render(); videoStill();
+    await Promise.all(CREW.map(([k]) => videoCrew(k)));
   }
   async function videoStart() {
     if (vBusy()) return;
     const request = V.request.trim();
-    if (!request) { V.error = 'Mô tả video bạn muốn làm.'; return render(); }
-    const x = session(); if (!x) return authExpired();
+    if (!request) { V.error = 'Mô tả video bạn muốn làm (hoặc chọn một phương án ở trên).'; return render(); }
     videoReset(); V.request = request; V.phase = 'plan'; render();
-    try {
-      const r = await api('videoPlan', { token: x.token, request, aspect: V.aspect, seconds: V.seconds, lang: V.lang, context: L.videoContext(S, V.modelIds) });
-      V.jobId = r.jobId; V.brief = r.brief; V.segs = r.brief.segments.map(() => ({ status: 'wait' })); V.phase = 'segments'; render();
-    } catch (e) { V.phase = 'idle'; videoError(e); return render(); }
+    const r = await vstep('videoPlan', { request, aspect: V.aspect, seconds: V.seconds, lang: V.lang, context: vContext() }, 'plan');
+    if (!r) { V.phase = 'idle'; V.error = (V.st.plan || {}).error || ''; return render(); }
+    V.jobId = r.jobId; V.brief = r.brief; V.segs = r.brief.segments.map(() => ({ status: 'wait' })); V.phase = 'segments'; render();
     await Promise.all(V.brief.segments.map((s, i) => videoRunSeg(i)));
     if (V.segs.every((s) => s.status === 'done')) await videoFinal();
   }
+  function vOpts(extra) {
+    return Object.assign({ palette: V.palette, images: V.images, signature: S.settings.displayName }, extra);
+  }
   function videoStill() {
     if (!V.storyboard || !V.storyboard.scenes.length) return;
-    try { SSHVideo.still(VCANVAS, V.storyboard, 1.2, { palette: V.palette, images: V.images, signature: S.settings.displayName }); } catch (e) { /* drawing errors are shown on play */ }
+    try { SSHVideo.still(VCANVAS, V.storyboard, 1.2, vOpts()); } catch (e) { /* drawing errors are shown on play */ }
   }
   async function videoPlay(record) {
-    if (!V.storyboard || V.phase === 'rendering') return;
+    if (!V.storyboard || ['rendering', 'voicing'].includes(V.phase)) return;
     if (record) { if (V.result) URL.revokeObjectURL(V.result.url); V.result = null; V.phase = 'rendering'; V.progress = 0; render(); }
     try {
-      const out = await SSHVideo.play(VCANVAS, V.storyboard, { palette: V.palette, images: V.images, signature: S.settings.displayName, record,
-        onProgress: (p) => { V.progress = p; const el = $('#videoProg'); if (el) el.style.width = Math.round(p * 100) + '%'; } });
-      if (record && out) V.result = { url: URL.createObjectURL(out.blob), ext: out.ext, size: out.blob.size };
+      const out = await SSHVideo.play(VCANVAS, V.storyboard, vOpts({ record,
+        audio: { voice: V.voice && V.voice.buffer, music: V.music && V.music.buffer, musicVolume: V.voice ? V.musicVol : Math.min(0.8, V.musicVol * 3) },
+        onProgress: (p) => { V.progress = p; const el = $('#videoProg'); if (el) el.style.width = Math.round(p * 100) + '%'; } }));
+      if (record && out) V.result = { url: URL.createObjectURL(out.blob), ext: out.ext, size: out.blob.size, audio: !!(V.voice || V.music) };
     } catch (e) { V.error = e.message; }
     if (record) V.phase = 'ready';
     render();
   }
+  async function vDecode(blob) {
+    const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+    try { return await ctx.decodeAudioData(await blob.arrayBuffer()); } finally { ctx.close(); }
+  }
+  /** Read-along: the preview plays silently with the line for each scene shown big; the microphone records the voice. */
+  async function videoRecordVoice() {
+    if (!V.storyboard || vBusy() && V.phase !== 'ready') return;
+    if (!navigator.mediaDevices || typeof MediaRecorder === 'undefined') { V.error = 'Trình duyệt này không thu âm được. Dùng Chrome / Safari mới, hoặc tải file giọng lên.'; return render(); }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) { V.error = 'Chưa được phép dùng micro. Cho phép micro cho trang này rồi thử lại.'; return render(); }
+    const sb = V.storyboard, line = (i) => sb.scenes[i].narration || sb.scenes[i].caption || sb.scenes[i].heading;
+    V.phase = 'voicing'; V.error = '';
+    for (let k = 3; k > 0; k--) { V.prompter = `Bắt đầu sau ${k}… · ${line(0)}`; render(); await vsleep(1000); }
+    const rec = new MediaRecorder(stream), chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((r) => { rec.onstop = r; });
+    rec.start();
+    try {
+      await SSHVideo.play(VCANVAS, sb, vOpts({ onScene: (i) => { V.prompter = line(i); const el = $('#prompter'); if (el) el.textContent = V.prompter; },
+        onProgress: (p) => { const el = $('#videoProg'); if (el) el.style.width = Math.round(p * 100) + '%'; } }));
+    } catch (e) { /* stopped */ }
+    rec.stop(); await stopped; stream.getTracks().forEach((t) => t.stop());
+    try {
+      const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+      if (V.voice) URL.revokeObjectURL(V.voice.url);
+      V.voice = { buffer: await vDecode(blob), url: URL.createObjectURL(blob), label: 'Giọng bạn vừa thu' };
+      toast('Đã thu giọng. Bấm "Dựng & tải video" để ghép vào video.');
+    } catch (e) { V.error = 'Không đọc được bản thu. Thử lại.'; }
+    V.phase = 'ready'; V.prompter = ''; render();
+  }
+  function videoKit() { return L.videoKitMarkdown(V.storyboard, V.crew, V.research, V.research && V.research.options[V.option]); }
   function videoScript() {
     const sb = V.storyboard, tl = L.videoTimeline(sb.scenes);
     const t = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
-    return [sb.title, ''].concat(tl.items.map((it, i) => `[${t(it.start)}–${t(it.end)}] Cảnh ${i + 1}\n${it.scene.narration || it.scene.caption || it.scene.heading}`))
-      .concat(sb.post ? ['', '— Chú thích bài đăng —', sb.post] : []).join('\n\n');
+    return [sb.title, ''].concat(tl.items.map((it, i) => `[${t(it.start)}–${t(it.end)}] Cảnh ${i + 1}\n${it.scene.narration || it.scene.caption || it.scene.heading}`)).join('\n\n');
+  }
+  const engineBadge = (s) => (s && s.engine ? `<span class="pill ${s.engine === 'muse' ? 'brand' : ''}">${s.engine === 'muse' ? 'Muse' : 'Gemini'}</span>` : '');
+  function agentRow(ico, name, task, key, retry) {
+    const s = V.st[key] || {}, st = VSTATUS[s.status] ? s.status : 'wait';
+    const extra = st === 'queued' && s.ahead ? ` · ${s.ahead} việc đang chờ trước` : '';
+    return `<li><span class="agent-ico" aria-hidden="true">${ico}</span><div class="grow"><b>${esc(name)}</b><small>${esc(task)}${esc(extra)}${s.note ? ` · ${esc(s.note)}` : ''}${st === 'error' && s.error ? ` · ${esc(s.error)}` : ''}</small></div>
+      ${engineBadge(s)}<span class="pill ${VSTATUS[st][1]}">${VSTATUS[st][0]}</span>${st === 'error' && retry ? `<button class="btn small" data-act="${retry}">Thử lại</button>` : ''}</li>`;
+  }
+  function museCard() {
+    const w = V.worker;
+    const state = !w ? 'Đang kiểm tra…' : w.online ? '🟢 Muse đang chạy trên máy Mac: mọi bước sẽ do Muse làm' : w.paired ? '⚪ Máy Mac chưa chạy worker: các bước sẽ do Gemini làm' : '⚪ Chưa kết nối Muse: các bước sẽ do Gemini làm';
+    return `<details class="muse" ${V.pair ? 'open' : ''}><summary>${state}</summary>
+      <p class="muted small">Muse chạy trên máy Mac của chủ tài khoản (qua cầu nối muse-web-mcp). Bật worker để dùng Muse tối đa; máy tắt thì Gemini tự làm thay.</p>
+      <div class="actions"><button class="btn small" data-act="vpair">${w && w.paired ? 'Tạo mã kết nối mới' : '🔗 Kết nối Muse'}</button><button class="btn small" data-act="vworker">Kiểm tra lại</button></div>
+      ${w && w.paired && !V.pair ? '<p class="muted small">Tạo mã mới sẽ ngắt máy đã kết nối trước đó.</p>' : ''}
+      ${V.pair ? `<p class="small">Trên máy Mac, trong thư mục support-sale-hani, chạy một lần:</p><pre class="code">node tools/muse-worker.mjs --pair ${esc(V.pair)}</pre>
+        <p class="small">Rồi để worker chạy (thêm <code>--slots 3</code> để Muse làm 3 việc cùng lúc sau khi chuẩn bị slot bằng <code>--setup-slots 3</code>):</p><pre class="code">node tools/muse-worker.mjs</pre>
+        <div class="actions"><button class="btn small" data-act="vpaircopy">Sao chép lệnh kết nối</button></div><p class="muted small">Mã này là khoá bí mật: đừng gửi cho người khác.</p>` : ''}
+    </details>`;
   }
   PAGES.video = function () {
-    const busy = vBusy(), b = V.brief;
+    if (!V.worker && session()) setTimeout(videoWorkerStatus, 0);
+    const busy = vBusy(), b = V.brief, rs = vResearching(), R = V.research;
     const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
     let html = `
-      <div class="page-head"><div><h1>Tạo video</h1><p>Điều phối chia việc → mỗi mảng một trợ lý làm song song → điều phối ghép, kiểm tra → dựng thành file video ngay trên máy</p></div></div>
-      <section class="card video-form"><div class="fields">
-        <label class="field full"><span>Bạn muốn video thế nào?</span><textarea id="vRequest" rows="3" maxlength="1500" placeholder="Ví dụ: Video 30 giây cho gia đình có con nhỏ: lợi ích xe điện, chi phí sạc so với xăng, trợ cấp ở 東京都, mời đặt lái thử" ${busy ? 'disabled' : ''}>${esc(V.request)}</textarea></label>
-        <label class="field"><span>Khổ</span><select id="vAspect" ${busy ? 'disabled' : ''}>${opt([['9:16', 'Dọc 9:16 (Reels, TikTok, LINE)'], ['16:9', 'Ngang 16:9 (YouTube, màn hình)'], ['1:1', 'Vuông 1:1']], V.aspect)}</select></label>
-        <label class="field"><span>Độ dài</span><select id="vSeconds" ${busy ? 'disabled' : ''}>${opt([[15, '15 giây'], [30, '30 giây'], [45, '45 giây'], [60, '60 giây']], V.seconds)}</select></label>
-        <label class="field"><span>Chữ trên video</span><select id="vLang" ${busy ? 'disabled' : ''}>${opt([['ja', '日本語 (khách Nhật)'], ['vi', 'Tiếng Việt'], ['en', 'English']], V.lang)}</select></label>
-        <label class="field"><span>Màu</span><select id="vPalette">${opt(Object.entries(SSHVideo.PALETTES).map(([k, p]) => [k, p.label]), V.palette)}</select></label>
-      </div>
-      ${S.models.filter((m) => m.active).length ? `<div class="chips" role="group" aria-label="Mẫu xe dùng làm dữ liệu">${S.models.filter((m) => m.active).map((m) => `<button class="chip ${V.modelIds.includes(m.id) ? 'active' : ''}" data-act="vmodel:${m.id}" ${busy ? 'disabled' : ''}>${esc(m.name + (m.trim ? ' · ' + m.trim : ''))}</button>`).join('')}</div><p class="muted small">Chọn mẫu xe để trợ lý dùng giá & ghi chú bạn đã nhập. Không gửi dữ liệu khách hàng.</p>` : ''}
-      <div class="actions" style="margin-top:10px"><button class="btn primary" data-act="vstart" ${busy ? 'disabled' : ''}>${V.phase === 'idle' ? '🎬 Tạo video' : '🎬 Tạo lại từ đầu'}</button></div>
+      <div class="page-head"><div><h1>Tạo video</h1><p>Nghiên cứu page & trend → chọn phương án → điều phối chia mảng → mỗi mảng một trợ lý → ghép & kiểm tra → giọng đọc, phân cảnh, âm thanh, đăng bài → file video</p></div></div>
+      <section class="card video-form"><h2>1. Học theo page & trend</h2>${museCard()}
+        <div class="fields">
+          <label class="field full"><span>Page muốn làm theo</span><input id="vPage" maxlength="300" value="${esc(V.page)}" placeholder="Link hoặc tên page Facebook" ${rs ? 'disabled' : ''}></label>
+          <label class="field full"><span>Reel tham khảo (không bắt buộc, mỗi dòng một link, tối đa 5)</span><textarea id="vRefs" rows="2" ${rs ? 'disabled' : ''}>${esc(V.refs)}</textarea></label>
+          <label class="field full"><span>Mục tiêu video</span><textarea id="vGoal" rows="2" maxlength="800" placeholder="Ví dụ: mời gia đình có con nhỏ đặt lái thử, nói về chi phí sạc và trợ cấp" ${rs ? 'disabled' : ''}>${esc(V.goal)}</textarea></label>
+          <label class="field"><span>Khổ</span><select id="vAspect" ${busy ? 'disabled' : ''}>${opt([['9:16', 'Dọc 9:16 (Reels, TikTok, LINE)'], ['16:9', 'Ngang 16:9 (YouTube, màn hình)'], ['1:1', 'Vuông 1:1']], V.aspect)}</select></label>
+          <label class="field"><span>Độ dài</span><select id="vSeconds" ${busy ? 'disabled' : ''}>${opt([[15, '15 giây'], [30, '30 giây'], [45, '45 giây'], [60, '60 giây']], V.seconds)}</select></label>
+          <label class="field"><span>Chữ trên video</span><select id="vLang" ${busy ? 'disabled' : ''}>${opt([['ja', '日本語 (khách Nhật)'], ['vi', 'Tiếng Việt'], ['en', 'English']], V.lang)}</select></label>
+          <label class="field"><span>Ai làm</span><select id="vEngine" ${busy || rs ? 'disabled' : ''}>${opt([['auto', 'Tự động: Muse, máy tắt thì Gemini'], ['muse', 'Chỉ Muse (chờ máy Mac)'], ['gemini', 'Chỉ Gemini']], V.engine)}</select></label>
+        </div>
+        ${S.models.filter((m) => m.active).length ? `<div class="chips" role="group" aria-label="Mẫu xe dùng làm dữ liệu">${S.models.filter((m) => m.active).map((m) => `<button class="chip ${V.modelIds.includes(m.id) ? 'active' : ''}" data-act="vmodel:${m.id}" ${busy ? 'disabled' : ''}>${esc(m.name + (m.trim ? ' · ' + m.trim : ''))}</button>`).join('')}</div><p class="muted small">Chọn mẫu xe để trợ lý dùng giá & ghi chú bạn đã nhập. Không gửi dữ liệu khách hàng.</p>` : ''}
+        <div class="actions" style="margin-top:10px"><button class="btn primary" data-act="vresearch" ${rs || busy ? 'disabled' : ''}>🔎 Tìm trend & đề xuất phương án</button></div>
+        ${V.st.research ? `<ul class="list agents">${agentRow('🔎', 'Nghiên cứu page & trend', 'Phong cách page, trend Reels đang lên, 3 phương án', 'research', 'vresearch')}</ul>` : ''}
+        <p class="muted small">Trợ lý xem những gì nó mở hoặc tìm được; Facebook không cho quét toàn bộ Reels, nên đây là phân tích xu hướng, không phải thống kê đầy đủ. Chỉ học phong cách, không sao chép nội dung.</p>
+      </section>`;
+    if (R) {
+      const p = R.page;
+      html += `<section class="card"><h2>Kết quả nghiên cứu</h2>
+        ${p.summary ? `<p><b>${esc(p.name || V.page)}</b>${p.accessed ? '' : ' <span class="pill amber">không mở được page, dựa trên thông tin công khai</span>'}<br>${esc(p.summary)}</p>` : ''}
+        ${[['Định dạng', p.formats], ['Kiểu mở đầu', p.hooks]].filter(([, v]) => v.length).map(([k, v]) => `<p class="small"><b>${k}:</b> ${esc(v.join(' · '))}</p>`).join('')}
+        ${p.pacing || p.tone ? `<p class="small"><b>Nhịp & giọng:</b> ${esc([p.pacing, p.tone, p.cta].filter(Boolean).join(' · '))}</p>` : ''}
+        ${R.trends.length ? `<details><summary>Trend đang lên (${R.trends.length})</summary><ul class="bullets">${R.trends.map((t) => `<li><b>${esc(t.name)}</b> ${'★'.repeat(t.fit)}<br><span class="small">${esc(t.what)}${t.why ? ' · ' + esc(t.why) : ''}${t.example ? ' · ví dụ: ' + esc(t.example) : ''}</span></li>`).join('')}</ul></details>` : ''}
+        <div class="options">${R.options.map((o, i) => `<div class="option ${V.option === i ? 'active' : ''}"><b>${esc(o.title)}</b><span class="pill">${esc(o.effort)} · ${o.seconds}s</span>
+          <p class="small">${esc(o.concept)}</p>${o.hook ? `<p class="small"><b>Mở đầu:</b> ${esc(o.hook)}</p>` : ''}
+          ${o.beats.length ? `<ol class="small">${o.beats.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}${o.why ? `<p class="muted small">${esc(o.why)}</p>` : ''}
+          <button class="btn ${V.option === i ? '' : 'primary'} small" data-act="vchoose:${i}" ${busy ? 'disabled' : ''}>${V.option === i ? 'Làm lại theo phương án này' : '🎬 Làm video theo phương án này'}</button></div>`).join('')}</div>
+        ${R.cautions.length ? `<ul class="bullets warn">${R.cautions.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+        ${R.sources.length ? `<details><summary>Nguồn (${R.sources.length})</summary><ul class="bullets">${R.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ul></details>` : ''}
+      </section>`;
+    }
+    html += `<section class="card"><h2>2. Làm video</h2>
+      <label class="field full"><span>${R ? 'Yêu cầu (đã điền từ phương án; sửa thêm nếu muốn)' : 'Hoặc tự mô tả video'}</span><textarea id="vRequest" rows="3" maxlength="1500" placeholder="Ví dụ: Video 30 giây cho gia đình có con nhỏ: lợi ích xe điện, chi phí sạc so với xăng, trợ cấp ở 東京都, mời đặt lái thử" ${busy ? 'disabled' : ''}>${esc(V.request)}</textarea></label>
+      <div class="actions" style="margin-top:10px"><button class="btn primary" data-act="vstart" ${busy ? 'disabled' : ''}>${V.phase === 'idle' ? '🎬 Tạo video' : '🎬 Tạo lại từ đầu'}</button>
+        <label class="field inline"><span>Màu</span><select id="vPalette">${opt(Object.entries(SSHVideo.PALETTES).map(([k, p]) => [k, p.label]), V.palette)}</select></label></div>
       ${V.error ? `<div class="notice red">${esc(V.error)}</div>` : ''}</section>`;
-    if (V.phase !== 'idle') {
-      const row = (ico, name, task, st, extra) => `<li><span class="agent-ico" aria-hidden="true">${ico}</span><div class="grow"><b>${esc(name)}</b><small>${esc(task)}</small></div><span class="pill ${VSTATUS[st][1]}">${VSTATUS[st][0]}</span>${extra || ''}</li>`;
-      const planSt = V.phase === 'plan' ? 'run' : 'done';
-      const finalSt = V.phase === 'final' ? 'run' : V.storyboard ? 'done' : 'wait';
+    if (V.phase !== 'idle' || V.storyboard) {
       html += `<section class="card"><h2>Đội sản xuất${b ? ': ' + esc(b.title) : ''}</h2>${b ? `<p class="sub">${esc(b.goal)} · ${esc(b.audience)} · ${esc(b.tone)}</p>` : ''}
         <ul class="list agents">
-          ${row('🧭', 'Điều phối · lập kế hoạch', 'Hiểu yêu cầu, chia thành các mảng', planSt)}
-          ${b ? b.segments.map((s, i) => row('🧩', `Mảng ${i + 1} · ${s.role}`, `${s.task} (${s.seconds}s)`, (V.segs[i] || {}).status || 'wait',
-            (V.segs[i] || {}).status === 'error' ? `<button class="btn small" data-act="vseg:${i}">Thử lại</button>` : '')).join('') : ''}
-          ${row('🧭', 'Điều phối · ghép & kiểm tra', 'Nối mạch, bỏ trùng, chỉnh thời lượng, kiểm tra quy tắc', finalSt)}
-          ${row('🎬', 'Dựng video', 'Vẽ từng cảnh và ghi thành file trên máy của bạn', V.result ? 'done' : V.phase === 'rendering' ? 'run' : 'wait')}
-        </ul>
-        ${b && V.phase === 'segments' && V.segs.every((s) => s.status === 'done') ? '<div class="actions"><button class="btn primary" data-act="vfinal">Ghép bản cuối</button></div>' : ''}
-        ${V.segs.some((s) => s.status === 'error') ? `<p class="muted small">${esc(V.segs.filter((s) => s.status === 'error').map((s) => s.error).join(' · '))}</p>` : ''}</section>`;
+          ${agentRow('🧭', 'Điều phối · lập kế hoạch', 'Hiểu yêu cầu, chia thành các mảng nhỏ', 'plan')}
+          ${b ? b.segments.map((s, i) => agentRow('🧩', `Mảng ${i + 1} · ${s.role}`, `${s.task} (${s.seconds}s)`, 'seg' + i, `vseg:${i}`)).join('') : ''}
+          ${agentRow('🧭', 'Điều phối · ghép & kiểm tra', 'Nối mạch, bỏ trùng, chỉnh thời lượng, kiểm tra quy tắc', 'final', V.segs.length && V.segs.every((s) => s.status === 'done') ? 'vfinal' : '')}
+          ${CREW.map(([k, ico, name, task]) => agentRow(ico, name, task, 'crew:' + k, V.storyboard ? `vcrew:${k}` : '')).join('')}
+          <li><span class="agent-ico" aria-hidden="true">🎬</span><div class="grow"><b>Dựng video</b><small>Vẽ từng cảnh, ghép giọng & nhạc, ghi thành file trên máy của bạn</small></div><span class="pill ${V.result ? 'done' : V.phase === 'rendering' ? 'amber' : ''}">${V.result ? 'Xong' : V.phase === 'rendering' ? 'Đang dựng…' : 'Chờ'}</span></li>
+        </ul></section>`;
     }
     const sb = V.storyboard;
     if (sb) {
-      const tl = L.videoTimeline(sb.scenes);
+      const tl = L.videoTimeline(sb.scenes), voicing = V.phase === 'voicing', rendering = V.phase === 'rendering';
+      const C = V.crew;
       html += `<div class="grid two video-grid">
         <section class="card"><h2>Xem trước</h2><p class="sub">${sb.scenes.length} cảnh · ${Math.round(tl.total)} giây · ${esc(sb.aspect)}</p>
           <div id="videoStage" class="video-stage ar-${sb.aspect.replace(':', 'x')}"></div>
+          ${voicing ? `<div id="prompter" class="prompter" aria-live="polite">${esc(V.prompter)}</div>` : ''}
           <div class="video-progress"><i id="videoProg" style="width:${Math.round(V.progress * 100)}%"></i></div>
-          <div class="actions"><button class="btn" data-act="vplay" ${V.phase === 'rendering' ? 'disabled' : ''}>▶ Xem trước</button>
-            <button class="btn primary" data-act="vrecord" ${V.phase === 'rendering' ? 'disabled' : ''}>${V.phase === 'rendering' ? 'Đang dựng… giữ tab này mở' : '⬇ Dựng & tải video'}</button></div>
+          <div class="actions"><button class="btn" data-act="vplay" ${rendering || voicing ? 'disabled' : ''}>▶ Xem trước</button>
+            <button class="btn primary" data-act="vrecord" ${rendering || voicing ? 'disabled' : ''}>${rendering ? 'Đang dựng… giữ tab này mở' : '⬇ Dựng & tải video'}</button></div>
           ${V.result ? `<video class="video-result" src="${V.result.url}" controls playsinline></video>
-            <div class="actions"><a class="btn primary" href="${V.result.url}" download="${esc((sb.title || 'video').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 60))}.${V.result.ext}">Tải file .${V.result.ext} (${(V.result.size / 1048576).toFixed(1)} MB)</a></div>
+            <div class="actions"><a class="btn primary" href="${V.result.url}" download="${esc((sb.title || 'video').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 60))}.${V.result.ext}">Tải file .${V.result.ext} (${(V.result.size / 1048576).toFixed(1)} MB${V.result.audio ? ', có tiếng' : ''})</a></div>
             ${V.result.ext === 'webm' ? '<p class="muted small">Trình duyệt này chỉ xuất WebM. Chrome / Edge mới hoặc Safari xuất MP4 (dễ đăng LINE, Instagram hơn).</p>' : ''}` : ''}
-          <div class="actions"><button class="btn small" data-act="vscript">Tải kịch bản lồng tiếng (.txt)</button>${sb.post ? '<button class="btn small" data-act="vpost">Sao chép chú thích bài đăng</button>' : ''}</div>
-          <p class="muted small">Video không có tiếng; đọc kịch bản lồng tiếng và ghép bằng app quay video nếu cần. Ảnh bạn thêm chỉ nằm trên máy, không gửi lên máy chủ.</p>
+          <h3>Âm thanh</h3>
+          <div class="audio-rows">
+            <div><b>Giọng đọc:</b> ${V.voice ? `${esc(V.voice.label)} <audio src="${V.voice.url || ''}" controls></audio> <button class="btn small" data-act="vvoiceclear">Bỏ</button>` : '<span class="muted">chưa có</span>'}
+              <div class="actions"><button class="btn small" data-act="vvoice" ${rendering || voicing ? 'disabled' : ''}>🎙 Thu giọng theo video</button><label class="btn small">⬆ Tải file giọng<input type="file" accept="audio/*" data-vaudio="voice" hidden></label></div>
+              <p class="muted small">Thu giọng: video chạy im lặng, lời đọc từng cảnh hiện to bên dưới để bạn đọc theo.</p></div>
+            <div><b>Nhạc nền:</b> ${V.music ? `${esc(V.music.label)} <button class="btn small" data-act="vmusicclear">Bỏ</button>` : '<span class="muted">chưa có</span>'}
+              <div class="actions"><label class="btn small">⬆ Chọn file nhạc<input type="file" accept="audio/*" data-vaudio="music" hidden></label>
+                <label class="field inline"><span>Âm lượng nhạc</span><select id="vMusicVol">${opt([[0.1, 'Nhỏ'], [0.18, 'Vừa'], [0.3, 'To']], V.musicVol)}</select></label></div>
+              <p class="muted small">Chỉ dùng nhạc bạn có quyền dùng. Nhạc trend nên thêm trong app Facebook / Instagram khi đăng (thư viện có bản quyền).</p></div>
+          </div>
+          <div class="actions"><button class="btn small" data-act="vkit">⬇ Bộ sản xuất (.md)</button><button class="btn small" data-act="vscript">Kịch bản lồng tiếng (.txt)</button>${C.post || sb.post ? '<button class="btn small" data-act="vpost">Sao chép bài đăng</button>' : ''}</div>
+          <p class="muted small">Ảnh, clip, giọng và nhạc bạn thêm chỉ nằm trên máy, không gửi lên máy chủ.</p>
         </section>
-        <section class="card"><h2>Kiểm tra trước khi đăng</h2>
+        <section class="card"><h2>Bộ sản xuất</h2>
+          ${C.voice ? `<details open><summary>🎙 Giọng đọc</summary>${C.voice.direction ? `<p class="small">${esc(C.voice.direction)}</p>` : ''}<ol class="small">${C.voice.lines.map((l) => `<li value="${l.scene}">${esc(l.text)}${l.vi ? `<br><span class="muted">${esc(l.vi)}</span>` : ''}${l.tip ? `<br><i>${esc(l.tip)}</i>` : ''}</li>`).join('')}</ol></details>` : ''}
+          ${C.shots ? `<details><summary>🎥 Phân cảnh quay</summary>${C.shots.gear ? `<p class="small">${esc(C.shots.gear)}</p>` : ''}<ol class="small">${C.shots.shots.map((s) => `<li value="${s.scene}">${esc([s.shot, s.angle, s.move, s.place, s.props].filter(Boolean).join(' · '))}${s.tip ? `<br><i>${esc(s.tip)}</i>` : ''}</li>`).join('')}</ol>${C.shots.broll.length ? `<p class="small"><b>Cảnh phụ nên quay:</b> ${esc(C.shots.broll.join(' · '))}</p>` : ''}<p class="muted small">Quay xong, thả clip vào đúng cảnh ở mục "Các cảnh".</p></details>` : ''}
+          ${C.sound ? `<details><summary>🎵 Âm thanh</summary><p class="small">${esc([C.sound.music.mood, C.sound.music.bpm ? C.sound.music.bpm + ' BPM' : ''].filter(Boolean).join(' · '))}${C.sound.music.search.length ? `<br><b>Tìm nhạc:</b> ${esc(C.sound.music.search.join(', '))}` : ''}${C.sound.music.why ? `<br>${esc(C.sound.music.why)}` : ''}</p>${C.sound.cues.length ? `<ul class="small">${C.sound.cues.map((c) => `<li>Cảnh ${c.scene}: ${esc(c.sfx)}</li>`).join('')}</ul>` : ''}${C.sound.mix ? `<p class="small">${esc(C.sound.mix)}</p>` : ''}</details>` : ''}
+          ${C.post ? `<details><summary>📣 Đăng bài</summary><p class="pre small">${esc(C.post.caption)}</p><p class="small">${esc(C.post.hashtags.join(' '))}</p>${C.post.pinned ? `<p class="small"><b>Bình luận ghim:</b> ${esc(C.post.pinned)}</p>` : ''}${C.post.time ? `<p class="small"><b>Giờ đăng:</b> ${esc(C.post.time)}</p>` : ''}${C.post.cover.title ? `<p class="small"><b>Ảnh bìa:</b> ${esc(C.post.cover.title)}${C.post.cover.hint ? ' · ' + esc(C.post.cover.hint) : ''}</p>` : ''}</details>` : ''}
+          <h2 style="margin-top:14px">Kiểm tra trước khi đăng</h2>
           ${sb.warnings.length ? `<ul class="bullets warn">${sb.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p class="muted">Không có cảnh báo.</p>'}
           ${sb.checks.length ? `<details><summary>Điều phối đã kiểm tra (${sb.checks.length})</summary><ul class="bullets">${sb.checks.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
           ${sb.sources.length ? `<details><summary>Nguồn các mảng đã dùng (${sb.sources.length})</summary><ul class="bullets">${sb.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ul></details>` : ''}
-          ${sb.post ? `<h2 style="margin-top:14px">Chú thích bài đăng</h2><p class="pre">${esc(sb.post)}</p>` : ''}
         </section></div>
-        <section class="card"><h2>Các cảnh</h2><p class="sub">Sửa chữ, thời lượng, hoặc thêm ảnh của bạn (cảnh có ảnh nên chọn kiểu “Ảnh”). Sửa xong bấm Xem trước.</p>
-          <div class="scenes">${tl.items.map((it, i) => { const sc = it.scene; return `<div class="scene" data-scene="${i}">
+        <section class="card"><h2>Các cảnh</h2><p class="sub">Sửa chữ, thời lượng, hoặc thả ảnh / clip bạn quay vào cảnh (cảnh tự chuyển sang kiểu “Ảnh / clip”). Sửa xong bấm Xem trước.</p>
+          <div class="scenes">${tl.items.map((it, i) => { const sc = it.scene, shot = C.shots && C.shots.shots.find((x) => x.scene === i + 1), m = V.images[i]; return `<div class="scene" data-scene="${i}">
             <div class="scene-head"><b>Cảnh ${i + 1}</b><span class="muted small">${it.start.toFixed(1)}–${it.end.toFixed(1)}s</span>
-              <select data-vf="type" aria-label="Kiểu cảnh">${opt([['title', 'Tiêu đề'], ['bullets', 'Gạch đầu dòng'], ['number', 'Con số'], ['compare', 'So sánh'], ['image', 'Ảnh'], ['cta', 'Kêu gọi']], sc.type)}</select>
+              <select data-vf="type" aria-label="Kiểu cảnh">${opt([['title', 'Tiêu đề'], ['bullets', 'Gạch đầu dòng'], ['number', 'Con số'], ['compare', 'So sánh'], ['image', 'Ảnh / clip'], ['cta', 'Kêu gọi']], sc.type)}</select>
               <input data-vf="seconds" type="number" min="2" max="8" step="0.5" value="${sc.seconds}" aria-label="Số giây"></div>
             <input data-vf="heading" value="${esc(sc.heading)}" placeholder="Tiêu đề" aria-label="Tiêu đề">
             ${sc.type === 'number' ? `<div class="two-inputs"><input data-vf="value" value="${esc(sc.value)}" placeholder="Con số" aria-label="Con số"><input data-vf="label" value="${esc(sc.label)}" placeholder="Chú thích" aria-label="Chú thích con số"></div>` : ''}
             ${sc.type === 'compare' ? `<div class="two-inputs"><input data-vf="left.label" value="${esc(sc.left.label)}" aria-label="Bên trái: nhãn"><input data-vf="left.value" value="${esc(sc.left.value)}" aria-label="Bên trái: giá trị"><input data-vf="right.label" value="${esc(sc.right.label)}" aria-label="Bên phải: nhãn"><input data-vf="right.value" value="${esc(sc.right.value)}" aria-label="Bên phải: giá trị"></div>` : ''}
             <textarea data-vf="lines" rows="2" placeholder="Mỗi dòng một ý" aria-label="Các dòng">${esc(sc.lines.join('\n'))}</textarea>
             <input data-vf="caption" value="${esc(sc.caption)}" placeholder="Phụ đề" aria-label="Phụ đề">
-            <label class="scene-photo">${V.images[i] ? '✓ Đã có ảnh · đổi ảnh' : '📷 Thêm ảnh'}${sc.imageHint ? ` <small>(gợi ý: ${esc(sc.imageHint)})</small>` : ''}<input type="file" accept="image/*" data-vphoto="${i}" hidden></label>
+            <textarea data-vf="narration" rows="2" placeholder="Lời đọc" aria-label="Lời đọc">${esc(sc.narration)}</textarea>
+            ${shot ? `<p class="muted small">🎥 ${esc(shot.shot)}${shot.angle ? ' · ' + esc(shot.angle) : ''}</p>` : ''}
+            <label class="scene-photo">${m ? (m.pause ? '✓ Đã có clip · đổi' : '✓ Đã có ảnh · đổi') : '📷 Thêm ảnh / clip'}${sc.imageHint ? ` <small>(gợi ý: ${esc(sc.imageHint)})</small>` : ''}<input type="file" accept="image/*,video/*" data-vphoto="${i}" hidden></label>
           </div>`; }).join('')}</div></section>`;
     }
     return html;
@@ -878,7 +1042,17 @@
     vplay: () => videoPlay(false),
     vrecord: () => videoPlay(true),
     vscript: () => download(`kich-ban-${today()}.txt`, videoScript(), 'text/plain;charset=utf-8'),
-    vpost: () => copy(V.storyboard.post),
+    vpost: () => copy(V.crew.post ? [V.crew.post.caption, V.crew.post.hashtags.join(' ')].filter(Boolean).join('\n\n') : V.storyboard.post),
+    vkit: () => download(`bo-san-xuat-${today()}.md`, videoKit(), 'text/markdown;charset=utf-8'),
+    vresearch: () => videoResearch(),
+    vchoose: (i) => videoChoose(Number(i)),
+    vcrew: (k) => videoCrew(k),
+    vpair: () => videoPair(),
+    vpaircopy: () => copy(`node tools/muse-worker.mjs --pair ${V.pair}`),
+    vworker: () => { V.worker = null; render(); return videoWorkerStatus(); },
+    vvoice: () => videoRecordVoice(),
+    vvoiceclear: () => { if (V.voice && V.voice.url) URL.revokeObjectURL(V.voice.url); V.voice = null; render(); },
+    vmusicclear: () => { V.music = null; render(); },
     retry: () => loadFromServer(),
     'dev-google': () => startLogin('dev-id-token-for-local-testing-only'),
     resend: () => startLogin(LOGIN.idToken),
@@ -1001,12 +1175,15 @@
     const t = e.target;
     if (t.id === 'chatInput') { UI.chatDraft = t.value; return; }
     if (t.id === 'vRequest') { V.request = t.value; return; }
+    if (t.id === 'vPage') { V.page = t.value; return; }
+    if (t.id === 'vRefs') { V.refs = t.value; return; }
+    if (t.id === 'vGoal') { V.goal = t.value; return; }
     if (t.dataset && t.dataset.vf && V.storyboard) {
       const sc = V.storyboard.scenes[Number(t.closest('[data-scene]').dataset.scene)], k = t.dataset.vf;
       if (k === 'lines') sc.lines = t.value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 4);
       else if (k === 'seconds') sc.seconds = Math.max(2, Math.min(8, Number(t.value) || 4));
       else if (k.includes('.')) { const [a, b] = k.split('.'); sc[a][b] = t.value.slice(0, 40); }
-      else if (k !== 'type') sc[k] = t.value.slice(0, k === 'caption' ? 140 : 80);
+      else if (k !== 'type') sc[k] = t.value.slice(0, k === 'caption' ? 140 : k === 'narration' ? 300 : 80);
       videoStill(); return;
     }
     if (t.id === 'search') {
@@ -1020,12 +1197,34 @@
     if (t.id === 'vSeconds') { V.seconds = Number(t.value); return; }
     if (t.id === 'vLang') { V.lang = t.value; return; }
     if (t.id === 'vPalette') { V.palette = t.value; videoStill(); return; }
+    if (t.id === 'vEngine') { V.engine = t.value; return; }
+    if (t.id === 'vMusicVol') { V.musicVol = Number(t.value); return; }
+    if (t.dataset && t.dataset.vaudio && t.files && t.files[0]) {
+      const kind = t.dataset.vaudio, f = t.files[0]; t.value = '';
+      if (f.size > 40 * 1048576) return toast('File quá lớn (tối đa 40 MB)');
+      vDecode(f).then((buffer) => {
+        if (kind === 'voice') { if (V.voice && V.voice.url) URL.revokeObjectURL(V.voice.url); V.voice = { buffer, url: URL.createObjectURL(f), label: f.name.slice(0, 60) }; }
+        else V.music = { buffer, label: f.name.slice(0, 60) };
+        render();
+      }).catch(() => toast('Không đọc được file âm thanh này'));
+      return;
+    }
     if (t.dataset && t.dataset.vf === 'type' && V.storyboard) { V.storyboard.scenes[Number(t.closest('[data-scene]').dataset.scene)].type = t.value; render(); videoStill(); return; }
     if (t.dataset && t.dataset.vphoto != null && t.files && t.files[0]) {
       const i = Number(t.dataset.vphoto), f = t.files[0]; t.value = '';
-      if (!/^image\//.test(f.type)) return toast('Hãy chọn một ảnh');
+      const put = (m) => { if (V.images[i]) { if (V.images[i].pause) V.images[i].pause(); URL.revokeObjectURL(V.images[i].src); } V.images[i] = m; V.storyboard.scenes[i].type = 'image'; render(); videoStill(); };
+      if (/^video\//.test(f.type)) {
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.preload = 'auto'; v.loop = true;
+        v.onloadeddata = () => { v.onloadeddata = null; v.currentTime = Math.min(0.5, (v.duration || 1) / 2); put(v); };
+        v.onseeked = () => videoStill();
+        v.onerror = () => toast('Không mở được clip này');
+        v.src = URL.createObjectURL(f);
+        return;
+      }
+      if (!/^image\//.test(f.type)) return toast('Hãy chọn ảnh hoặc clip');
       const img = new Image();
-      img.onload = () => { if (V.images[i]) URL.revokeObjectURL(V.images[i].src); V.images[i] = img; V.storyboard.scenes[i].type = 'image'; render(); videoStill(); };
+      img.onload = () => put(img);
       img.onerror = () => toast('Không mở được ảnh này');
       img.src = URL.createObjectURL(f);
       return;

@@ -105,3 +105,22 @@ flowchart LR
   `MediaRecorder` (`canvas.captureStream(30)`), MP4 H.264 nếu trình duyệt hỗ trợ, nếu không thì WebM. Ảnh người dùng thêm
   chỉ là blob URL trên máy. Video không có tiếng; kịch bản lồng tiếng tải về dạng .txt. CSP thêm `blob:` cho `img-src`
   và `media-src`. Canvas được giữ ngoài `render()` và gắn lại sau mỗi lần vẽ trang để việc ghi không bị ngắt.
+
+## Muse trước, Gemini dự phòng (`gas/Trend.gs`, `tools/muse-worker.mjs`)
+
+- Mỗi bước video (`research`, `plan`, `segment`, `final`, `crew`) gồm `prep` (kiểm tra, đếm hạn mức, soạn prompt) và
+  `finish` (làm sạch JSON, lưu kết quả). `videoRun_` chọn engine: `auto` (mặc định) = Muse nếu worker đã gọi
+  `next` / `ping` trong 3 phút gần nhất, không thì Gemini → Groq; `muse` / `gemini` để ép.
+- Muse: `prep` chạy ngay, việc vào hàng đợi `SSH_VR_<taskId>` (chia khối 8 KB vì Script Property tối đa 9 KB; giữ 6
+  giờ). Trang hỏi `videoTaskGet` mỗi 4 giây. Việc chờ hết hạn khi máy Mac im lặng 2 phút hoặc sau 30 phút; việc Muse
+  đang làm hết hạn sau 9 phút. Hết hạn hoặc lỗi → trang chạy lại bước đó với `engine: gemini`.
+- Worker (`op: videoWorker`, không cần phiên đăng nhập): xác thực bằng mã ghép 64 hex (`videoWorkerPair` tạo, chỉ lưu
+  hash SHA-256, so sánh thời gian hằng). `next` nhận việc cũ nhất (khoá script, mỗi việc chỉ giao một lần), `done`
+  gửi câu trả lời của Muse → `finish` của bước; nếu Muse không trả JSON, một mô hình miễn phí chỉ chuyển câu trả lời
+  sang JSON (không tìm web, không thêm thông tin). `fail` → lỗi, trang chuyển sang Gemini.
+- Worker chạy trên máy Mac, gọi `muse-web-mcp/server.py --ask` (Chrome profile riêng đã đăng nhập; worker không đọc
+  cookie / token). Mỗi slot là một profile (`MUSE_CONFIG`), nên nhiều việc chạy song song thật. Không ghi prompt hay
+  câu trả lời vào log.
+- Âm thanh: `SSHVideo.play` nhận `audio: {voice, music, musicVolume}` (AudioBuffer), nối qua Web Audio vào loa và vào
+  `MediaStreamDestination`; track âm thanh được thêm vào luồng canvas trước khi ghi (MP4 AAC hoặc WebM Opus). Đồng hồ
+  vẽ hình theo `AudioContext.currentTime` để hình và tiếng khớp. Thu giọng dùng `getUserMedia` của máy đang mở trang.

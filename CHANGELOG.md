@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0 (2026-12-19)
+- Video studio, Muse first: every agent step (trend research, coordinator plan, each segment, final merge, and the
+  new crew) runs on Muse through the owner's Mac worker (`tools/muse-worker.mjs`, which drives the local
+  muse-web-mcp bridge) whenever the worker is online; when the Mac is off, Muse fails or a task waits too long, the
+  step falls back to Gemini automatically. The page shows which engine did each step. Several Muse slots (one
+  Chrome profile each) can work in parallel (`--setup-slots N`, `--slots N`).
+- Trend research: name a page to follow (+ reference reels and a goal) → page style, rising Reels trends and 3
+  options; choosing one fills the request and guides the coordinator. Facebook is not scraped: the agent reads what
+  it can open or search.
+- Smaller pieces: the coordinator splits into 3–8 segments; after the merge four crew agents run in parallel:
+  voice (timed lines + how to read them), shots (what to film per scene), sound (music to search for, effects, mix)
+  and post (caption, hashtags, pinned comment, time, cover). Production kit download (.md).
+- Sound in the video file: read-along voice recording with the microphone of the device that opens the page (the
+  line for each scene is shown large), or an uploaded voice / music file; mixed into the MP4 through Web Audio.
+  Clips filmed on the phone can be dropped into a scene. Fixes the page widening on phones (`main` min-width).
+
 ## 0.6.0 (2026-12-19)
 - Video studio (page "Tạo video", or type "tạo video …" in the chat): a coordinator agent splits the request into
   3–6 segments, one agent per segment writes its scenes (the page runs them in parallel, each in its own Apps Script

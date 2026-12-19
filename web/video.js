@@ -1,5 +1,6 @@
 /* Support Sale Hani: video renderer. Draws a storyboard (from the video agents) on a canvas and records it with
- * MediaRecorder into an MP4 (or WebM) file, entirely in the browser. Photos stay on the device.
+ * MediaRecorder into an MP4 (or WebM) file, entirely in the browser, with the user's voice / music mixed in through
+ * Web Audio. Photos, clips and audio stay on the device.
  * Pure timing / wrapping helpers are in logic.js (SSH.videoTimeline, SSH.wrapText, SSH.videoMime). */
 (function (root) {
   'use strict';
@@ -55,8 +56,9 @@
       const inK = ease(el / 0.6), slide = (1 - inK) * 40 * U;
       ctx.save(); ctx.translate(0, slide);
       if (sc.type === 'image') {
-        const img = images[i], k = 1 + 0.08 * (el / d);
-        const s = Math.max(W / img.width, H / img.height) * k, iw = img.width * s, ih = img.height * s;
+        const img = images[i], k = img.videoWidth ? 1 : 1 + 0.08 * (el / d);
+        const w0 = img.videoWidth || img.width, h0 = img.videoHeight || img.height;
+        const s = Math.max(W / w0, H / h0) * k, iw = w0 * s, ih = h0 * s;
         ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2, iw, ih);
         const g = ctx.createLinearGradient(0, H * 0.45, 0, H);
         g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.78)');
@@ -123,10 +125,16 @@
       }
     }
 
+    let current = -1;
     function frame(t) {
       const at = L.videoSceneAt(timeline, Math.min(t, Math.max(0, timeline.total - 0.001)));
       ctx.globalAlpha = 1; background(t);
       if (!at) return;
+      if (at.index !== current) {
+        current = at.index;
+        if (opts.live) Object.keys(images).forEach((k) => { const m = images[k]; if (m.pause) { if (Number(k) === at.index) { try { m.currentTime = 0; const pr = m.play(); if (pr) pr.catch(() => {}); } catch (e) { /* clip not ready */ } } else m.pause(); } });
+        if (opts.onScene) opts.onScene(at.index);
+      }
       const d = at.item.end - at.item.start, el = at.elapsed;
       const fadeOut = at.index < timeline.items.length - 1 ? Math.min(1, (d - el) / 0.3) : 1;
       ctx.globalAlpha = Math.max(0, Math.min(1, el / 0.3, fadeOut));
@@ -139,31 +147,65 @@
 
   let playing = null;
   function stop() { if (playing) { playing.cancel = true; playing = null; } }
+  /** Voice and music → Web Audio graph started at `when`; returns the recordable audio track (if recording). */
+  function mixAudio(audio, total, record) {
+    const AC = root.AudioContext || root.webkitAudioContext;
+    if (!audio || !(audio.voice || audio.music) || !AC) return null;
+    const ctx = new AC(), dest = record ? ctx.createMediaStreamDestination() : null, sources = [];
+    const add = (buf, gain, loop) => {
+      const src = ctx.createBufferSource(), g = ctx.createGain();
+      src.buffer = buf; src.loop = !!loop; g.gain.value = gain; src.connect(g);
+      if (dest) g.connect(dest);
+      if (audio.monitor !== false) g.connect(ctx.destination);
+      sources.push(src); return g;
+    };
+    if (audio.voice) add(audio.voice, 1, false);
+    let music = null;
+    if (audio.music) music = add(audio.music, audio.musicVolume != null ? audio.musicVolume : (audio.voice ? 0.18 : 0.6), true);
+    return {
+      ctx, track: dest ? dest.stream.getAudioTracks()[0] : null,
+      start() {
+        const when = ctx.currentTime + 0.05;
+        sources.forEach((s) => s.start(when));
+        if (music) { const v = music.gain.value; music.gain.setValueAtTime(v, when + Math.max(0, total - 1.2)); music.gain.linearRampToValueAtTime(0, when + total); }
+        return when;
+      },
+      now() { return ctx.currentTime; },
+      close() { sources.forEach((s) => { try { s.stop(); } catch (e) { /* not started */ } }); ctx.close(); },
+    };
+  }
   /** Plays in the canvas; with record=true also records and resolves {blob, ext, type}. */
   function play(canvas, storyboard, opts = {}) {
     stop();
-    const r = make(canvas, storyboard, opts), job = { cancel: false };
+    const r = make(canvas, storyboard, Object.assign({}, opts, { live: true })), job = { cancel: false };
     playing = job;
     let rec = null, chunks = [], mime = { type: '', ext: 'webm' };
+    if (opts.record && (typeof MediaRecorder === 'undefined' || !canvas.captureStream)) return Promise.reject(new Error('Trình duyệt này chưa hỗ trợ ghi video. Dùng Chrome, Edge hoặc Safari mới.'));
+    const mix = mixAudio(opts.audio, r.total, opts.record);
     if (opts.record) {
-      if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) return Promise.reject(new Error('Trình duyệt này chưa hỗ trợ ghi video. Dùng Chrome, Edge hoặc Safari mới.'));
-      mime = L.videoMime((m) => MediaRecorder.isTypeSupported(m));
-      rec = new MediaRecorder(canvas.captureStream(30), Object.assign({ videoBitsPerSecond: 6000000 }, mime.type ? { mimeType: mime.type } : {}));
+      const stream = canvas.captureStream(30);
+      if (mix && mix.track) stream.addTrack(mix.track);
+      mime = L.videoMime((m) => MediaRecorder.isTypeSupported(m), !!(mix && mix.track));
+      rec = new MediaRecorder(stream, Object.assign({ videoBitsPerSecond: 6000000, audioBitsPerSecond: 128000 }, mime.type ? { mimeType: mime.type } : {}));
       rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     }
+    const media = Object.values(opts.images || {}).filter((m) => m.pause);
+    const finish = () => { media.forEach((m) => m.pause()); if (mix) mix.close(); };
     return new Promise((resolve, reject) => {
-      const t0 = performance.now();
+      const t0 = performance.now(), a0 = mix ? mix.start() : 0;
+      const clock = () => (mix ? Math.max(0, mix.now() - a0) : (performance.now() - t0) / 1000);
       if (rec) {
         rec.onstop = () => job.cancel && !job.done ? reject(new Error('Đã dừng.')) : resolve({ blob: new Blob(chunks, { type: (mime.type || 'video/webm').split(';')[0] }), ext: mime.ext, type: mime.type });
         rec.start(250);
       }
       const tick = () => {
-        const t = (performance.now() - t0) / 1000;
-        if (job.cancel) { if (rec && rec.state !== 'inactive') rec.stop(); else reject(new Error('Đã dừng.')); return; }
+        const t = clock();
+        if (job.cancel) { finish(); if (rec && rec.state !== 'inactive') rec.stop(); else reject(new Error('Đã dừng.')); return; }
         r.frame(Math.min(t, r.total));
         if (opts.onProgress) opts.onProgress(Math.min(1, t / r.total));
         if (t >= r.total + 0.25) {
           job.done = true; if (playing === job) playing = null;
+          finish();
           if (rec) rec.stop(); else resolve(null);
           return;
         }
