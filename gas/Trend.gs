@@ -8,6 +8,7 @@
    - engine "gemini": Gemini (then Groq) with Google Search, right away.
    Crew: after the storyboard is final, one agent per part of the production kit (voice, shots, sound, post) runs in
    parallel (op videoCrew; stateless: the page sends the storyboard). Free providers only. */
+var VIDEO_STEPS = typeof VIDEO_STEPS === "object" && VIDEO_STEPS ? VIDEO_STEPS : {}; // also set up in Video.gs; Apps Script loads Trend.gs first
 var VR_PREFIX = 'SSH_VR_';
 var VR_INDEX_KEY = 'SSH_VR_INDEX';
 var VR_USAGE_KEY = 'SSH_VR_USAGE';

@@ -1,5 +1,5 @@
 // In-memory Apps Script services so gas/Code.gs runs in Node (tests and the local dev server).
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {createHash, createHmac, randomUUID} from 'node:crypto';
 import vm from 'node:vm';
 
@@ -61,7 +61,8 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
     ContentService: {MimeType: {JSON: 'json'}, createTextOutput: (t) => ({text: t, setMimeType() { return this; }})},
   };
   vm.createContext(ctx);
-  for (const f of ['Code.gs', 'Video.gs', 'Trend.gs']) vm.runInContext(readFileSync(new URL('../gas/' + f, import.meta.url), 'utf8'), ctx);
+  // Every .gs file, A–Z, like Apps Script loads them.
+  for (const f of readdirSync(new URL('../gas/', import.meta.url)).filter((x) => x.endsWith('.gs')).sort()) vm.runInContext(readFileSync(new URL('../gas/' + f, import.meta.url), 'utf8'), ctx);
   const call = (req) => JSON.parse(ctx.doPost({postData: {contents: JSON.stringify(req)}}).text);
   const idToken = (email, extra = {}) => {
     const t = 'tok-' + randomUUID();
