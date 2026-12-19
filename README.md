@@ -44,6 +44,9 @@ Không cần cài package nào (Node ≥ 20). Chỉ dùng dữ liệu mẫu (gi�
      - Tuỳ chọn: `GEMINI_MODEL`, `GROQ_MODEL`, `OPENAI_MODEL`, `CHAT_DAILY_LIMIT` (mặc định 150 lượt/ngày cho tất cả).
      - Tuỳ chọn `MEMORY_EMAILS`: tài khoản được lưu lịch sử và bộ nhớ. Mặc định là email **đầu tiên** trong
        `ALLOWED_EMAILS`; các tài khoản khác chat được nhưng không lưu gì.
+   - Tuỳ chọn **email nhắc việc mỗi sáng**: trong trình soạn Apps Script → Triggers (⏰) → Add Trigger → hàm
+     `dailyReminder`, Time-driven, Day timer, 8–9am. Chỉ gửi cho tài khoản có bộ nhớ, và chỉ khi có việc đến hạn,
+     khách cần chăm sóc hoặc đơn còn nợ.
      - Lưu ý bản miễn phí: Google/Groq có thể dùng nội dung gửi lên để cải thiện dịch vụ. App không gửi số điện thoại,
        địa chỉ hay ghi chú của khách, nhưng tên sản phẩm, giá, tên khách và câu hỏi thì có.
    - Deploy → New deployment → Web app: *Execute as: Me*, *Who has access: Anyone*. Cấp quyền (gửi mail, gọi tokeninfo và OpenAI, file Drive do app tạo).

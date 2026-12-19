@@ -85,3 +85,23 @@ test('chatContext: shop facts for the bot, never phone/address/handle/notes, bou
   assert.ok(small.length <= 5000);
   assert.match(small, /lược bớt/);
 });
+
+test('brief: memory tasks, shop to-dos and goal pace', () => {
+  const st = L.sampleState('2099-03-15');
+  const mem = [
+    {id: 'm1', type: 'viec', due: '2099-03-14', status: 'active', text: 'quá hạn'},
+    {id: 'm2', type: 'viec', due: '2099-03-15', status: 'active', text: 'hôm nay'},
+    {id: 'm3', type: 'viec', due: '2099-03-18', status: 'active', text: '3 ngày'},
+    {id: 'm4', type: 'viec', due: '2099-03-19', status: 'active', text: 'xa'},
+    {id: 'm5', type: 'viec', due: '2099-03-15', status: 'done', text: 'xong'},
+    {id: 'm6', type: 'khach', status: 'pending', text: 'chờ'},
+  ];
+  const b = L.brief(st, mem, {goalRevenue: 1000000}, '2099-03-15');
+  assert.deepEqual(b.due.map((m) => m.id), ['m1', 'm2']);
+  assert.deepEqual(b.soon.map((m) => m.id), ['m3']);
+  assert.equal(b.pending, 1);
+  assert.equal(b.goal, 1000000);
+  assert.equal(b.expectedPct, 48);
+  assert.equal(b.goalPct, Math.floor(b.revenue * 100 / 1000000));
+  assert.equal(L.brief(st, [], {}, '2099-03-15').goalPct, null);
+});

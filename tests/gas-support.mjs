@@ -17,6 +17,7 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
     const f = files.get(id); if (!f) throw new Error('No file ' + id);
     return {
       getId: () => id,
+      getName: () => f.name,
       getBlob: () => ({getDataAsString: () => f.content}),
       setContent: (c) => { f.content = c; },
       setTrashed: (t) => { f.trashed = t; },

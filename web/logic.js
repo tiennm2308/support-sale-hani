@@ -227,6 +227,21 @@
    * Shop facts sent with each chatbot question (plain text, bounded). Customer phone, address, social
    * handle and notes are never included: the bot only needs names, channels and what was ordered.
    */
+  /** Morning brief for the memory account: tasks from memory plus the shop's own to-dos and goal pace. */
+  function brief(state, memory, profile, today) {
+    const d = dashboard(state, today);
+    const tasks = (memory || []).filter((m) => m.status === 'active' && m.type === 'viec' && isDate(m.due)).sort((a, b) => a.due.localeCompare(b.due));
+    const soonEnd = addDays(today, 3);
+    const goal = int((profile || {}).goalRevenue);
+    const [y, mo, day] = today.split('-').map(Number), days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+    return {
+      due: tasks.filter((m) => m.due <= today), soon: tasks.filter((m) => m.due > today && m.due <= soonEnd),
+      pending: (memory || []).filter((m) => m.status === 'pending').length,
+      followUps: d.followUps, unpaidOrders: d.unpaidOrders.length, unpaid: d.unpaid, lowStock: d.lowStock, stale: d.stale.length,
+      revenue: d.revenue, goal, goalPct: goal > 0 ? Math.floor((d.revenue * 100) / goal) : null, expectedPct: Math.round((day * 100) / days),
+    };
+  }
+
   function chatContext(state, today, maxChars = 24000) {
     const cur = state.settings.currency;
     const m = (v) => formatMoney(v, cur);
@@ -275,6 +290,6 @@
 
   const api = { STATUSES, STATUS_LABEL, OPEN, CHANNELS, CURRENCIES, formatMoney, emptyState, defaultTemplates, nextId, nextOrderCode,
     cleanProduct, cleanCustomer, cleanOrder, orderTotals, setOrderStatus, reservedQty, customerStats, addDays, dashboard,
-    itemsText, fillTemplate, templateContext, parseBackup, backupJson, ordersCsv, sampleState, clone, chatContext };
+    itemsText, fillTemplate, templateContext, parseBackup, backupJson, ordersCsv, sampleState, clone, chatContext, brief };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SSH = api;
 })(typeof window !== 'undefined' ? window : globalThis);

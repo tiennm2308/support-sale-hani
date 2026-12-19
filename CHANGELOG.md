@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-12-19)
+- Shop profile (Hồ sơ shop): filled by hand or by a short interview; sent with every question.
+- Structured memory: type, customer, due date, done; edit / add / mark done in the Bộ nhớ panel; Sửa / Hoàn tác
+  under each "Đã ghi nhớ".
+- Facts taken from pasted customer messages are only proposed; the user taps Lưu to keep them.
+- "Hôm nay" brief on the chat page (due tasks, follow-ups, unpaid orders, low stock, monthly goal pace) and an
+  optional daily reminder email (`dailyReminder` trigger).
+- Style learning: 👍 or "Sửa thành…" saves a reply as an example of the owner's tone.
+- Daily backup of the memory file (14 kept). Done items and tasks 30+ days overdue leave the prompt.
+
 ## 0.4.0 (2026-12-19)
 - Hani Assistant: virtual secretary + Sales Supervisor + Sales Consultant.
 - Long-term memory (📌): the assistant saves facts the user gives (customers, appointments, goals, to-dos) and uses

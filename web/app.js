@@ -15,7 +15,7 @@
     ['deep', 'Deep thinking', 'Suy nghĩ kỹ, phân tích sâu; chậm hơn'],
   ];
   const savedMode = () => { try { const m = localStorage.getItem(CHAT_MODE); return MODES.some((x) => x[0] === m) ? m : 'normal'; } catch (e) { return 'normal'; } };
-  const UI = { tab: 'chat', chat: [], chatLoaded: false, remember: false, memory: [], chatDraft: '', chatBusy: false, chatUsage: '', chatMode: savedMode(), orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
+  const UI = { tab: 'chat', chat: [], chatLoaded: false, remember: false, memory: [], profile: {}, profileFields: [], styles: 0, memFilter: 'active', chatDraft: '', chatBusy: false, chatUsage: '', chatMode: savedMode(), orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
   const SYNC = { version: 0, dirty: false, saving: false, error: '', savedAt: '', timer: 0 };
 
   function persist(next, message) {
@@ -264,7 +264,11 @@
   ];
   async function loadChatHistory() {
     const x = session(); if (!x) return;
-    try { const r = await api('chatHistory', { token: x.token }); UI.chat = r.messages || []; UI.remember = r.remember !== false; UI.memory = r.memory || []; /* old backend (no flag) stored everyone */ }
+    try {
+      const r = await api('chatHistory', { token: x.token });
+      UI.chat = r.messages || []; UI.remember = r.remember !== false; /* old backend (no flag) stored everyone */
+      setMemState(r); UI.profileFields = r.profileFields || [];
+    }
     catch (e) { if (e.code === 'AUTH_REQUIRED') return authExpired(); UI.chat = [{ role: 'assistant', text: 'Chưa tải được lịch sử chat: ' + e.message, error: true }]; }
     UI.chatLoaded = true; if (S && UI.tab === 'chat') { render(); }
   }
@@ -280,7 +284,7 @@
       const recent = UI.remember ? undefined : UI.chat.slice(0, -1).filter((m) => !m.error && !m.unsent).slice(-18).map((m) => ({ role: m.role, text: m.text }));
       const r = await api('chat', { token: x.token, text, mode: UI.chatMode, context: L.chatContext(S, today()), recent });
       UI.chat.push(r.reply);
-      if (r.memory) UI.memory = r.memory;
+      setMemState(r);
       UI.chatUsage = r.limit ? `${r.usedToday}/${r.limit} lượt hôm nay` : '';
     } catch (e) {
       if (e.code === 'AUTH_REQUIRED') { UI.chatBusy = false; return authExpired(); }
@@ -290,14 +294,107 @@
     UI.chatBusy = false; render(); chatScroll();
     const box = document.getElementById('chatInput'); if (box) box.focus();
   }
+  function setMemState(r) {
+    if (!r) return;
+    if (Array.isArray(r.memory)) UI.memory = r.memory;
+    if (r.profile) UI.profile = r.profile;
+    if (typeof r.styles === 'number') UI.styles = r.styles;
+  }
+  async function memApi(op, body, msg) {
+    try { const r = await api(op, Object.assign({ token: session().token }, body)); setMemState(r); if (msg) toast(msg); return r; }
+    catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); return null; }
+  }
+  const TYPES = [['khach', 'Khách'], ['viec', 'Việc / lịch hẹn'], ['muctieu', 'Mục tiêu'], ['sothich', 'Sở thích của bạn'], ['quytac', 'Quy tắc shop'], ['khac', 'Khác']];
+  const TYPE_ICO = { khach: '👤', viec: '⏰', muctieu: '🎯', sothich: '💡', quytac: '📏', khac: '📝' };
+  const memById = (id) => UI.memory.find((m) => m.id === id);
+  function memRow(m) {
+    const t = today(), late = m.status === 'active' && m.due && m.due < t, now = m.status === 'active' && m.due === t;
+    const meta = [TYPES.find((x) => x[0] === m.type)?.[1], m.customer && '@' + m.customer, m.due && ('hạn ' + fmtDate(m.due)), new Date(m.at).toLocaleDateString('vi-VN')].filter(Boolean).join(' · ');
+    const btns = m.status === 'pending'
+      ? `<button type="button" class="btn small primary" data-act="mem-accept:${esc(m.id)}">Lưu</button><button type="button" class="btn small ghost" data-act="mem-del:${esc(m.id)}">Bỏ</button>`
+      : `${m.type === 'viec' ? `<button type="button" class="btn small ${m.status === 'done' ? 'ghost' : ''}" data-act="mem-done:${esc(m.id)}" title="${m.status === 'done' ? 'Mở lại' : 'Đánh dấu đã xong'}">${m.status === 'done' ? '↺' : '✓'}</button>` : ''}
+         <button type="button" class="btn small ghost" data-act="mem-edit:${esc(m.id)}" aria-label="Sửa ${esc(m.id)}">Sửa</button>
+         <button type="button" class="btn small ghost" data-act="mem-del:${esc(m.id)}" aria-label="Xoá ${esc(m.id)}">Xoá</button>`;
+    return `<li class="${m.status === 'done' ? 'done' : ''}"><span class="mem-ico" aria-hidden="true">${TYPE_ICO[m.type] || '📝'}</span><div class="grow"><b>${esc(m.text)}</b>
+      <small class="${late ? 'red' : now ? 'amber' : ''}">${esc(meta)}${late ? ' · quá hạn' : now ? ' · hôm nay' : ''}</small></div><div class="mem-btns">${btns}</div></li>`;
+  }
   function memoryModal() {
-    const items = UI.memory.slice().reverse();
-    openModal(`Bộ nhớ (${items.length})`, items.length
-      ? `<p class="sub">Những điều trợ lý đã ghi nhớ, mới nhất trước. Muốn thêm: nhắn “Nhớ giúp: …”. Muốn sửa: nhắn điều đúng, trợ lý tự thay.</p>
-        <ul class="list mem-list">${items.map((m) => `<li><div class="grow"><b>${esc(m.text)}</b><small>${esc(m.id)} · ${esc(new Date(m.at).toLocaleDateString('vi-VN'))}</small></div>
-        <button type="button" class="btn small ghost" data-act="mem-del:${esc(m.id)}" aria-label="Xoá ${esc(m.id)}">Xoá</button></li>`).join('')}</ul>`
-      : '<div class="empty"><b>Chưa có gì</b>Nhắn “Nhớ giúp: …” hoặc kể cho trợ lý về khách, lịch hẹn, mục tiêu.</div>',
-      items.length ? '<button type="button" class="btn danger" data-act="mem-clear">Xoá toàn bộ</button>' : '');
+    const counts = { active: 0, pending: 0, done: 0 };
+    UI.memory.forEach((m) => { counts[m.status] = (counts[m.status] || 0) + 1; });
+    if (UI.memFilter === 'pending' && !counts.pending) UI.memFilter = 'active';
+    const f = UI.memFilter;
+    const items = UI.memory.filter((m) => m.status === f).sort((a, b) =>
+      f === 'active' ? ((a.due || '9999') .localeCompare(b.due || '9999') || b.at - a.at) : b.at - a.at);
+    const tabs = [['active', 'Đang nhớ'], ['pending', 'Chờ duyệt'], ['done', 'Đã xong']].filter(([k]) => k !== 'pending' || counts.pending)
+      .map(([k, l]) => `<button type="button" class="chip ${f === k ? 'active' : ''}" data-act="mem-filter:${k}">${l} (${counts[k] || 0})</button>`).join('');
+    openModal(`Bộ nhớ (${UI.memory.length})`,
+      `<div class="chips">${tabs}</div>
+      <p class="sub">${f === 'pending' ? 'Trợ lý lấy những điều này từ tin nhắn khách bạn dán vào. Bấm Lưu nếu đúng.' : 'Muốn thêm: nhắn “Nhớ giúp: …”. Việc (⏰) có hạn sẽ hiện ở bản tin đầu ngày và email nhắc việc.'}</p>
+      ${items.length ? `<ul class="list mem-list">${items.map(memRow).join('')}</ul>` : '<div class="empty"><b>Chưa có gì</b>Kể cho trợ lý về khách, lịch hẹn, mục tiêu hoặc nhắn “Nhớ giúp: …”.</div>'}`,
+      `${UI.memory.length ? '<button type="button" class="btn danger left" data-act="mem-clear">Xoá toàn bộ</button>' : ''}<button type="button" class="btn" data-act="mem-add">+ Thêm</button>`);
+  }
+  function memEditModal(id) {
+    const m = id ? memById(id) : { text: '', type: 'viec', customer: '', due: '' };
+    if (!m) return;
+    openModal(id ? 'Sửa mục nhớ' : 'Thêm vào bộ nhớ', `<div class="fields">
+      ${field('Nội dung', `<textarea name="text" maxlength="300" required>${esc(m.text)}</textarea>`, true)}
+      ${field('Loại', `<select name="type">${TYPES.map(([k, l]) => `<option value="${k}" ${m.type === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
+      ${field('Hạn (nếu là việc)', input('due', m.due, 'type="date"'))}
+      ${field('Khách liên quan', input('customer', m.customer, 'maxlength="80" list="memCust"') + `<datalist id="memCust">${S.customers.map((c) => `<option value="${esc(c.name)}">`).join('')}</datalist>`, true)}</div>`,
+    `<button type="button" class="btn" data-act="memory">Huỷ</button><button class="btn primary" value="save">Lưu</button>`, () => {
+      const body = { text: val('text').trim(), type: val('type'), due: val('due'), customer: val('customer').trim() };
+      if (!body.text) return 'Cần nội dung';
+      const op = id ? memApi('memoryUpdate', Object.assign({ id }, body), 'Đã lưu') : memApi('memoryAdd', body, 'Đã thêm vào bộ nhớ');
+      op.then((r) => { if (r) { render(); memoryModal(); } });
+      return 'keep';
+    });
+  }
+  function profileModal() {
+    const fields = UI.profileFields.length ? UI.profileFields : [];
+    openModal('Hồ sơ shop', `<p class="sub">Trợ lý luôn dùng hồ sơ này khi trả lời: chính sách, giọng văn, mục tiêu. Bỏ trống mục chưa có. Có thể nhờ trợ lý phỏng vấn để điền giúp.</p>
+      <div class="fields">${fields.map((f) => field(f.label, f.key === 'goalRevenue'
+        ? input('pf_' + f.key, UI.profile[f.key] || '', 'type="number" min="0" inputmode="numeric"')
+        : `<textarea name="pf_${f.key}" maxlength="${f.max}" rows="2">${esc(UI.profile[f.key] || '')}</textarea>`, f.key !== 'goalRevenue' && f.key !== 'hours' && f.key !== 'channels')).join('')}</div>`,
+    `<button type="button" class="btn left" data-act="profile-interview">Phỏng vấn giúp mình</button><button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`, () => {
+      const profile = {}; fields.forEach((f) => { profile[f.key] = val('pf_' + f.key); });
+      memApi('profileSave', { profile }, 'Đã lưu hồ sơ').then((r) => { if (r) { closeModal(); render(); } });
+      return 'keep';
+    });
+  }
+  function styleModal(i) {
+    const m = UI.chat[Number(i)]; if (!m) return;
+    openModal('Sửa thành mẫu của bạn', `<p class="sub">Sửa lại theo cách bạn hay nhắn khách. Trợ lý sẽ học giọng văn từ các mẫu này (đang có ${UI.styles}).</p>
+      ${field('Nội dung', `<textarea name="style" rows="8" maxlength="1500">${esc(m.text)}</textarea>`, true)}`,
+    `<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu làm mẫu</button>`, () => {
+      const text = val('style').trim(); if (!text) return 'Chưa có nội dung';
+      memApi('styleSave', { text }, 'Đã lưu mẫu giọng văn').then((r) => { if (r) { m.liked = true; closeModal(); render(); } });
+      return 'keep';
+    });
+  }
+  function briefHtml() {
+    if (!UI.remember || !UI.chatLoaded) return '';
+    const b = L.brief(S, UI.memory, UI.profile, today());
+    const rows = [];
+    b.due.forEach((m) => rows.push(`<li><span>${m.due < today() ? '<b class="red">Quá hạn</b>' : '<b class="amber">Hôm nay</b>'} ${esc(m.text)}</span><button class="btn small" data-act="mem-done:${esc(m.id)}">✓ Xong</button></li>`));
+    b.soon.forEach((m) => rows.push(`<li><span><b>${esc(fmtDate(m.due))}</b> ${esc(m.text)}</span></li>`));
+    const facts = [
+      b.followUps.length && `<button class="chip" data-act="tab:customers">👤 ${b.followUps.length} khách cần chăm sóc</button>`,
+      b.unpaidOrders && `<button class="chip" data-act="tab:orders">💸 ${b.unpaidOrders} đơn còn nợ ${esc(money(b.unpaid))}</button>`,
+      b.lowStock.length && `<button class="chip" data-act="tab:products">📦 ${b.lowStock.length} hàng sắp hết</button>`,
+      b.stale && `<button class="chip" data-act="tab:orders">⏳ ${b.stale} đơn mở quá 3 ngày</button>`,
+      b.pending && `<button class="chip" data-act="memory-pending">📌 ${b.pending} điều chờ duyệt</button>`,
+    ].filter(Boolean);
+    const goal = b.goal ? `<div class="goal"><div class="goal-top"><span>🎯 Mục tiêu tháng: ${esc(money(b.revenue))} / ${esc(money(b.goal))}</span><b class="${b.goalPct >= b.expectedPct ? 'green' : 'amber'}">${b.goalPct}%</b></div>
+      <div class="bar" role="progressbar" aria-valuenow="${Math.min(100, b.goalPct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100, b.goalPct)}%"></i><s style="left:${b.expectedPct}%" title="Tiến độ cần đạt hôm nay"></s></div>
+      <small class="muted">${b.goalPct >= b.expectedPct ? 'Đang đúng tiến độ' : `Chậm hơn tiến độ (cần khoảng ${b.expectedPct}% vào hôm nay)`}</small></div>` : '';
+    const empty = !rows.length && !facts.length && !goal;
+    const noProfile = !Object.keys(UI.profile).length;
+    return `<section class="card brief"><div class="brief-head"><h2>☀️ Hôm nay</h2>
+      <div><button class="btn small ghost" data-act="profile">🗂 Hồ sơ shop</button><button class="btn small" data-act="brief-ask">Lên kế hoạch hôm nay</button></div></div>
+      ${noProfile ? `<div class="notice small">Chưa có hồ sơ shop. Trợ lý sẽ tư vấn sát hơn khi biết shop bán gì, chính sách ship/đổi trả và mục tiêu. <button class="btn small" data-act="profile-interview">Phỏng vấn 2 phút</button> <button class="btn small ghost" data-act="profile">Tự điền</button></div>` : ''}
+      ${rows.length ? `<ul class="brief-list">${rows.join('')}</ul>` : ''}
+      ${facts.length ? `<div class="chips">${facts.join('')}</div>` : ''}${goal}
+      ${empty ? '<p class="muted small">Không có việc đến hạn. Nhắn “Nhớ giúp: gọi chị A thứ 6” để trợ lý nhắc.</p>' : ''}</section>`;
   }
   const MODE_LABEL = Object.fromEntries(MODES.map((m) => [m[0], m[1]]));
   function sourcesHtml(list) {
@@ -308,12 +405,22 @@
       return `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title || host)}</a> <small>${esc(host)}</small></li>`;
     }).join('')}</ol></details>`;
   }
+  function rememberedHtml(m) {
+    if (!m.remembered || !m.remembered.length) return '';
+    const ids = (m.rememberedIds || []).filter((id) => memById(id));
+    return `<div class="remembered">📌 Đã ghi nhớ: ${m.remembered.map(esc).join(' · ')}${ids.length ? `<span class="rem-btns">${ids.length === 1 ? `<button class="btn small ghost" data-act="mem-edit:${esc(ids[0])}">Sửa</button>` : '<button class="btn small ghost" data-act="memory">Xem</button>'}<button class="btn small ghost" data-act="mem-undo:${esc(ids.join(','))}">Hoàn tác</button></span>` : ''}</div>`;
+  }
+  function proposedHtml(m) {
+    const items = (m.proposed || []).map((p) => memById(p.id)).filter((x) => x && x.status === 'pending');
+    if (!items.length) return '';
+    return `<div class="remembered proposed">📝 Lưu vào bộ nhớ?<ul>${items.map((x) => `<li><span>${esc(x.text)}</span><span class="rem-btns"><button class="btn small primary" data-act="mem-accept:${esc(x.id)}">Lưu</button><button class="btn small ghost" data-act="mem-del:${esc(x.id)}">Bỏ</button></span></li>`).join('')}</ul></div>`;
+  }
   function chatPage() {
     const msgs = UI.chat.map((m, i) => `
       <div class="bubble ${m.role}${m.error ? ' error' : ''}">
         <div class="bubble-text">${esc(m.text)}</div>
-        ${m.role === 'assistant' && !m.error ? sourcesHtml(m.sources) + `<div class="bubble-foot">${m.mode ? `<small>${esc([MODE_LABEL[m.mode] || m.mode, m.provider].filter(Boolean).join(' · '))}</small>` : ''}<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button></div>` : ''}
-        ${m.remembered && m.remembered.length ? `<div class="remembered">📌 Đã ghi nhớ: ${m.remembered.map(esc).join(' · ')}</div>` : ''}
+        ${m.role === 'assistant' && !m.error ? sourcesHtml(m.sources) + `<div class="bubble-foot">${m.mode ? `<small>${esc([MODE_LABEL[m.mode] || m.mode, m.provider].filter(Boolean).join(' · '))}</small>` : ''}<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button>${UI.remember ? `<button class="btn small ghost" data-act="chat-like:${i}" title="Lưu làm mẫu giọng văn" aria-label="Lưu làm mẫu giọng văn" ${m.liked ? 'disabled' : ''}>${m.liked ? '👍 Đã lưu' : '👍'}</button><button class="btn small ghost" data-act="chat-style:${i}">Sửa thành…</button>` : ''}</div>` : ''}
+        ${rememberedHtml(m)}${proposedHtml(m)}${m.profileUpdated && m.profileUpdated.length ? `<div class="remembered">🗂 Đã cập nhật hồ sơ shop: ${m.profileUpdated.map((k) => esc((UI.profileFields.find((f) => f.key === k) || { label: k }).label)).join(', ')} <button class="btn small ghost" data-act="profile">Xem</button></div>` : ''}
         ${m.unsent ? '<small class="red">Chưa gửi được</small>' : ''}
       </div>`).join('');
     const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là Hani Assistant: thư ký ảo, Sales Supervisor (giám sát bán hàng) và Sales Consultant (tư vấn bán hàng) của ${esc(S.settings.shopName)}.</b>
@@ -322,7 +429,8 @@
       <div class="chips">${CHAT_SUGGEST.map((q, i) => `<button class="chip" data-act="chat-suggest:${i}">${esc(q)}</button>`).join('')}</div></div>`;
     return `
       <div class="page-head"><div><h1>Trợ lý AI</h1><p>Thư ký ảo · Sales Supervisor · Sales Consultant</p></div>
-        <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.remember ? `<button class="btn" data-act="memory">📌 Bộ nhớ (${UI.memory.length})</button>` : ''}${UI.chat.length ? `<button class="btn ghost" data-act="chat-clear">${UI.remember ? 'Xoá lịch sử chat' : 'Cuộc trò chuyện mới'}</button>` : ''}</div></div>
+        <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.remember ? `<button class="btn" data-act="memory">📌 Bộ nhớ (${UI.memory.filter((m) => m.status !== 'done').length})</button>` : ''}${UI.chat.length ? `<button class="btn ghost" data-act="chat-clear">${UI.remember ? 'Xoá lịch sử chat' : 'Cuộc trò chuyện mới'}</button>` : ''}</div></div>
+      ${briefHtml()}
       ${UI.chatLoaded && !UI.remember ? '<div class="notice">Tài khoản này không được lưu: trợ lý không ghi nhớ, cuộc trò chuyện mất khi tải lại trang. Chỉ tài khoản của chủ shop mới có bộ nhớ.</div>' : ''}
       <section class="card chat">
         <div class="chat-modes" role="radiogroup" aria-label="Response speed">${MODES.map(([id, label, hint]) =>
@@ -648,11 +756,26 @@
       });
     },
     memory: () => memoryModal(),
+    'memory-pending': () => { UI.memFilter = 'pending'; memoryModal(); },
+    'mem-filter': (f) => { UI.memFilter = f; memoryModal(); },
+    'mem-add': () => memEditModal(''),
+    'mem-edit': (id) => memEditModal(id),
     'mem-del': async (id) => {
-      try { const r = await api('memoryDelete', { token: session().token, id }); UI.memory = r.memory || []; render(); memoryModal(); toast(id === '*' ? 'Đã xoá toàn bộ bộ nhớ' : 'Đã xoá'); }
-      catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); }
+      const inModal = modal.open;
+      if (await memApi('memoryDelete', { id }, id === '*' ? 'Đã xoá toàn bộ bộ nhớ' : 'Đã xoá')) { render(); if (inModal) memoryModal(); }
     },
-    'mem-clear': () => confirmModal('Xoá toàn bộ bộ nhớ?', 'Trợ lý sẽ quên mọi điều đã ghi nhớ. Không hoàn tác được.', 'Xoá hết', () => { closeModal(); ACT['mem-del']('*'); }),
+    'mem-undo': async (ids) => { if (await memApi('memoryDelete', { id: ids }, 'Đã hoàn tác')) render(); },
+    'mem-accept': async (id) => { const inModal = modal.open; if (await memApi('memoryUpdate', { id, status: 'active' }, 'Đã lưu vào bộ nhớ')) { render(); if (inModal) memoryModal(); } },
+    'mem-done': async (id) => {
+      const m = memById(id), inModal = modal.open; if (!m) return;
+      if (await memApi('memoryUpdate', { id, status: m.status === 'done' ? 'active' : 'done' }, m.status === 'done' ? 'Đã mở lại' : 'Đã xong ✓')) { render(); if (inModal) memoryModal(); }
+    },
+    'mem-clear': () => confirmModal('Xoá toàn bộ bộ nhớ?', 'Trợ lý sẽ quên mọi điều đã ghi nhớ (hồ sơ shop vẫn giữ). Bản sao lưu hằng ngày trong Drive vẫn còn 14 ngày.', 'Xoá hết', () => { closeModal(); ACT['mem-del']('*'); }),
+    profile: () => profileModal(),
+    'profile-interview': () => { if (modal.open) closeModal(); UI.tab = 'chat'; sendChat('Phỏng vấn mình để lập hồ sơ shop nhé: hỏi từng câu một (shop bán gì, khách mục tiêu, kênh bán, ship, đổi trả, thanh toán, giờ làm, mục tiêu tháng, giọng văn với khách, điều không được nói) và ghi lại từng câu trả lời.'); },
+    'brief-ask': () => sendChat('Lên kế hoạch hôm nay cho mình: việc đến hạn trong bộ nhớ, khách cần chăm sóc, đơn còn nợ, hàng sắp hết và tiến độ mục tiêu tháng. Sắp xếp theo thứ tự ưu tiên, kèm tin nhắn mẫu nếu cần.'),
+    'chat-like': async (i) => { const m = UI.chat[Number(i)]; if (m && await memApi('styleSave', { text: m.text }, 'Đã lưu làm mẫu giọng văn')) { m.liked = true; render(); } },
+    'chat-style': (i) => styleModal(i),
     'chat-mode': (m) => { if (!MODE_LABEL[m]) return; UI.chatMode = m; try { localStorage.setItem(CHAT_MODE, m); } catch (e) { /* ignore */ } render(); },
     more: () => openModal('Thêm', `<div class="more-list">${NAV.filter((n) => !SHORT[n[0]]).map(([id, label, ico]) =>
       `<button type="button" class="nav-btn" data-act="tab:${id}"><span class="ico" aria-hidden="true">${ico}</span><span>${esc(label)}</span></button>`).join('')}
@@ -721,6 +844,7 @@
     e.preventDefault();
     if (!onSubmit) return closeModal();
     const fn = onSubmit, err = fn();
+    if (err === 'keep') return;
     if (typeof err === 'string') return toast(err);
     if (onSubmit === fn) closeModal();
   });

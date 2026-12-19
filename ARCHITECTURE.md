@@ -54,12 +54,22 @@ flowchart LR
   hay ghi chú của khách.
 - **Vai trò**: "Hani Assistant" = thư ký ảo + Sales Supervisor + Sales Consultant (hướng dẫn hệ thống trong `Code.gs`).
 - **Bộ nhớ chỉ cho tài khoản của chủ shop**: `MEMORY_EMAILS` (mặc định là email **đầu tiên** trong `ALLOWED_EMAILS`).
-  Tài khoản đó có lịch sử chat (1000 tin) và **bộ nhớ dài hạn** (300 mục) trong một file Drive riêng
-  (`support-sale-hani-chat-<hash>.json`), tách khỏi file dữ liệu shop. Mỗi câu trả lời, mô hình có thể thêm khối
-  `<<<NHỚ` với dòng `+ điều cần nhớ` / `- id cần bỏ`; server tách khối này ra, lưu, và đưa toàn bộ bộ nhớ (mới nhất
-  trước, tối đa 30.000 ký tự) vào mọi câu hỏi sau. Người dùng xem/xoá từng mục ở nút "📌 Bộ nhớ".
-  Tài khoản khác vẫn chat được nhưng **server không đọc, không ghi gì**: trang tự gửi vài lượt gần nhất để giữ mạch
-  hội thoại, tải lại trang là mất. Không có gì bị xoá tự động (đặt sai `MEMORY_EMAILS` không làm mất bộ nhớ).
+  File Drive riêng `support-sale-hani-chat-<hash>.json` (format 3, tách khỏi dữ liệu shop) chứa:
+  - `messages`: lịch sử chat (1000 tin; 19 lượt gần nhất làm ngữ cảnh);
+  - `profile`: **hồ sơ shop** (bán gì, khách mục tiêu, ship, đổi trả, thanh toán, giờ làm, mục tiêu tháng, giọng văn,
+    điều cấm nói), luôn gửi kèm mọi câu hỏi; người dùng tự điền hoặc để trợ lý phỏng vấn;
+  - `memory`: mục nhớ `{id, type (khach/viec/muctieu/sothich/quytac/khac), customer, due, status (active/pending/done)}`;
+  - `styles`: tối đa 30 **mẫu tin đã duyệt** (👍 hoặc "Sửa thành…"), 8 mẫu mới nhất gửi kèm để trợ lý học giọng văn.
+  Mô hình sửa bộ nhớ bằng khối `<<<NHỚ` ở cuối câu trả lời: `+` thêm, `?` **đề xuất** (điều lấy từ tin nhắn khách dán
+  vào; chỉ có hiệu lực khi người dùng bấm Lưu), `~` sửa, `✓` xong, `-` bỏ, `#` cập nhật hồ sơ. Server tách khối ra,
+  kiểm tra (loại, ngày, trường hồ sơ hợp lệ) rồi lưu. Mục chờ duyệt, mục đã xong quá 30 ngày và việc quá hạn 30 ngày
+  không gửi cho mô hình nữa (vẫn nằm trong file). Mỗi câu "📌 Đã ghi nhớ" có Sửa / Hoàn tác.
+  **Sao lưu**: lần lưu đầu mỗi ngày giữ bản cũ thành `…-backup-YYYY-MM-DD.json`, giữ 14 bản (giống dữ liệu shop).
+  **Bản tin "Hôm nay"** trên trang chat (`L.brief`): việc đến hạn / quá hạn, 3 ngày tới, khách cần chăm sóc, đơn còn nợ,
+  hàng sắp hết, tiến độ mục tiêu tháng. **Email nhắc việc** `dailyReminder()` khi chủ script thêm trigger hằng ngày;
+  không có gì cần nhắc thì không gửi.
+  Tài khoản khác vẫn chat được nhưng **server không đọc, không ghi gì** (mọi thao tác bộ nhớ trả `remember:false`):
+  trang tự gửi vài lượt gần nhất để giữ mạch, tải lại là mất. Không có gì bị xoá tự động.
   File nằm trong Drive của chủ script (người deploy), nên về kỹ thuật chủ script mở được trong Drive.
 - **Tốc độ**: Instant (suy nghĩ tối thiểu, không tìm web, chỉ dữ liệu shop), Normal (suy nghĩ ít, có tìm web),
   Deep thinking (suy nghĩ nhiều, có tìm web, trả lời dài hơn). Lựa chọn lưu trong `localStorage`.

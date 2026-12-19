@@ -155,3 +155,24 @@ body.locked .shell, body.locked .bottom-nav { display: none; }
 .remembered { margin-top: 6px; font-size: 13px; color: #6d4300; background: var(--amber-soft); border-radius: 8px; padding: 6px 8px; }
 .modal-body > * { min-width: 0; }
 .mem-list .grow b { white-space: normal; overflow-wrap: anywhere; font-weight: 600; }
+.remembered .rem-btns { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.remembered.proposed { background: #eef3ff; color: #23345f; }
+.remembered.proposed ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.remembered.proposed li { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.mem-list li.done b { text-decoration: line-through; color: var(--muted); font-weight: 500; }
+.mem-list .mem-ico { font-size: 18px; width: 24px; text-align: center; }
+.mem-list .mem-btns { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.amber { color: var(--amber); }
+.brief { margin-bottom: 14px; display: grid; gap: 10px; }
+.brief-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.brief-head h2 { margin: 0; font-size: 18px; }
+.brief-head > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.brief-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.brief-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.brief-list li:first-child { border-top: 0; }
+.brief .notice { margin: 0; }
+.goal { display: grid; gap: 4px; }
+.goal-top { display: flex; justify-content: space-between; gap: 8px; }
+.goal .bar { position: relative; height: 8px; background: var(--line); border-radius: 99px; overflow: visible; }
+.goal .bar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
+.goal .bar s { position: absolute; top: -3px; width: 2px; height: 14px; background: #333; text-decoration: none; }

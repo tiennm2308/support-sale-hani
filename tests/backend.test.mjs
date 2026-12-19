@@ -205,7 +205,7 @@ test('memory: only the first allowed account (Hani) is stored; others chat state
   assert.match(oc.instructions, /KHÔNG được lưu bộ nhớ/);
   assert.ok(!oc.instructions.includes('Hani'.repeat(2)) && !oc.input.some((x) => x.content[0].text.includes('riêng của Hani')), 'no cross-account context');
   assert.equal(b.call({op: 'chatHistory', token: owner}).messages.length, 0);
-  const chatFiles = [...b.files.values()].filter((f) => f.name.startsWith('support-sale-hani-chat-') && !f.trashed);
+  const chatFiles = [...b.files.values()].filter((f) => f.name.startsWith('support-sale-hani-chat-') && !f.name.includes('-backup-') && !f.trashed);
   assert.equal(chatFiles.length, 1, 'only Hani has a chat file');
   assert.equal(b.call({op: 'chatClear', token: hani}).ok, true);
   assert.equal(b.call({op: 'chatHistory', token: hani}).messages.length, 0);
@@ -224,7 +224,7 @@ test('memory: the assistant saves facts from a <<<NHỚ block, sees them later, 
   answer = 'Dạ chị Lan thích son cam [Bộ nhớ: m1].\n<<<NHỚ\n- m2\n+ Chị Lan thích son màu cam, mua mỗi tháng.\n>>>';
   const r2 = b.call({op: 'chat', token: hani, text: 'Chị Lan thích gì? Bỏ mục tiêu tháng 1 đi', mode: 'instant'});
   const sys = b.llmCalls[1].body.systemInstruction.parts[0].text;
-  assert.match(sys, /BỘ NHỚ DÀI HẠN[\s\S]*m1 \(\d{4}-\d{2}-\d{2}\): Chị Lan thích son màu cam/);
+  assert.match(sys, /BỘ NHỚ DÀI HẠN[\s\S]*m1 \[Khác\] \(\d{4}-\d{2}-\d{2}\): Chị Lan thích son màu cam/);
   assert.match(sys, /Sales Supervisor[\s\S]*Sales Consultant/);
   assert.deepEqual(r2.memory.map((m) => m.id), ['m1'], 'm2 dropped, duplicate not re-added');
   assert.equal(r2.reply.remembered, undefined);
@@ -242,6 +242,96 @@ test('memory: the assistant saves facts from a <<<NHỚ block, sees them later, 
   assert.equal(b.call({op: 'chatHistory', token: hani}).remember, false);
   b.props.delete('MEMORY_EMAILS');  // setting fixed: Hani's history is still there, nothing was deleted
   assert.equal(b.call({op: 'chatHistory', token: hani}).messages.length, 4);
+});
+
+test('memory v2: typed items, proposals need approval, edit/done/drop, profile, styles, manual add', () => {
+  let answer = '';
+  const b = chatSetup(() => ({status: 200, body: {candidates: [{content: {parts: [{text: answer}]}}]}}));
+  b.props.set('GEMINI_API_KEY', 'gm');
+  const hani = b.tokenFor('hani@example.com'), owner = b.tokenFor('owner@example.com');
+  answer = 'Dạ ghi rồi ạ.\n<<<NHỚ\n+ viec@Sample Lan!2099-01-12: Gọi lại chị Sample Lan về son cam.\n? khach@Sample Lan: Khách nói shop từng giảm 50%.\n+ Note: không có loại\n# returns: Đổi trong 7 ngày nếu còn tem\n# hacker: x\n>>>';
+  const r1 = b.call({op: 'chat', token: hani, text: 'thứ 5 nhớ gọi chị Lan; khách nhắn: "shop từng giảm 50% mà"', mode: 'instant'});
+  assert.equal(r1.reply.text, 'Dạ ghi rồi ạ.');
+  const [m1, m2, m3] = r1.memory;
+  assert.deepEqual([m1.type, m1.customer, m1.due, m1.status], ['viec', 'Sample Lan', '2099-01-12', 'active']);
+  assert.deepEqual([m2.type, m2.status], ['khach', 'pending']);
+  assert.deepEqual([m3.type, m3.text], ['khac', 'Note: không có loại']);
+  assert.deepEqual(r1.reply.rememberedIds, ['m1', 'm3']);
+  assert.deepEqual(r1.reply.proposed, [{id: 'm2', text: 'Khách nói shop từng giảm 50%.'}]);
+  assert.deepEqual(r1.profile, {returns: 'Đổi trong 7 ngày nếu còn tem'});
+  // Pending items are not in the prompt; the profile is.
+  answer = 'OK';
+  b.call({op: 'chat', token: hani, text: 'hi', mode: 'instant'});
+  let sys = b.llmCalls.at(-1).body.systemInstruction.parts[0].text;
+  assert.match(sys, /m1 \[Việc @Sample Lan hạn 2099-01-12\]/);
+  assert.ok(!sys.includes('giảm 50%'), 'pending proposal not used');
+  assert.match(sys, /HỒ SƠ SHOP[\s\S]*Đổi trả & bảo hành \(returns\): Đổi trong 7 ngày/);
+  // Approve, edit, done, manual add, style.
+  assert.equal(b.call({op: 'memoryUpdate', token: hani, id: 'm2', status: 'active'}).memory[1].status, 'active');
+  const e = b.call({op: 'memoryUpdate', token: hani, id: 'm1', text: 'Gọi chị Sample Lan lúc 10h', due: '2099-01-13', type: 'viec'});
+  assert.deepEqual([e.memory[0].text, e.memory[0].due], ['Gọi chị Sample Lan lúc 10h', '2099-01-13']);
+  assert.equal(b.call({op: 'memoryUpdate', token: hani, id: 'm1', status: 'done'}).memory[0].status, 'done');
+  assert.equal(b.call({op: 'memoryUpdate', token: hani, id: 'm99', status: 'done'}).error, 'NOT_FOUND');
+  const add = b.call({op: 'memoryAdd', token: hani, text: 'Nhập hàng thứ 2', type: 'viec', due: 'bad-date'});
+  assert.deepEqual([add.memory.at(-1).id, add.memory.at(-1).due], ['m4', '']);
+  assert.equal(b.call({op: 'styleSave', token: hani, text: 'Dạ em chào chị ạ 💕'}).styles, 1);
+  assert.equal(b.call({op: 'profileSave', token: hani, profile: {sells: 'Mỹ phẩm Sample', goalRevenue: '30.000.000', evil: 'x'}}).profile.goalRevenue, 30000000);
+  answer = 'OK\n<<<NHỚ\n✓ m4\n~ m3: Ghi chú đã sửa\n- m2\n>>>';
+  const r3 = b.call({op: 'chat', token: hani, text: 'xong việc nhập hàng', mode: 'instant'});
+  sys = b.llmCalls.at(-1).body.systemInstruction.parts[0].text;
+  assert.match(sys, /MẪU TIN ĐÃ DUYỆT[\s\S]*Dạ em chào chị ạ/);
+  assert.match(sys, /Shop bán gì \(sells\): Mỹ phẩm Sample/);
+  assert.ok(!/returns/.test(JSON.stringify(r3.profile)), 'profileSave replaces the whole profile');
+  assert.deepEqual(r3.memory.map((m) => [m.id, m.status, m.text.slice(0, 12)]), [['m1', 'done', 'Gọi chị Samp'], ['m3', 'active', 'Ghi chú đã s'], ['m4', 'done', 'Nhập hàng th']]);
+  // Other accounts: every memory op is refused without touching anything.
+  for (const op of ['memoryAdd', 'memoryUpdate', 'profileSave', 'styleSave', 'memoryDelete']) {
+    assert.equal(b.call({op, token: owner, id: 'm1', text: 'x', profile: {sells: 'x'}}).remember, false, op);
+  }
+  assert.equal(b.call({op: 'chatHistory', token: hani}).memory.length, 3);
+});
+
+test('memory v2: done and long-overdue items leave the prompt; daily backups of the chat file (14 kept)', () => {
+  let answer = 'OK\n<<<NHỚ\n+ viec!2099-01-10: Việc cũ\n+ muctieu: Mục tiêu năm\n>>>';
+  const b = chatSetup(() => ({status: 200, body: {candidates: [{content: {parts: [{text: answer}]}}]}}));
+  b.props.set('GEMINI_API_KEY', 'gm');
+  let hani = b.tokenFor('hani@example.com');
+  assert.equal(b.call({op: 'chat', token: hani, text: 'a', mode: 'instant'}).ok, true);
+  answer = 'OK';
+  for (let d = 0; d < 20; d++) {   // sessions last 48 h: sign in again each day
+    b.tick(86400000); hani = b.tokenFor('hani@example.com');
+    assert.equal(b.call({op: 'chat', token: hani, text: 'ngày ' + d, mode: 'instant'}).ok, true);
+  }
+  const sys = b.llmCalls.at(-1).body.systemInstruction.parts[0].text;
+  assert.match(sys, /Mục tiêu năm/);
+  b.tick(15 * 86400000); hani = b.tokenFor('hani@example.com');
+  assert.equal(b.call({op: 'chat', token: hani, text: 'sau 35 ngày', mode: 'instant'}).ok, true);
+  const sys2 = b.llmCalls.at(-1).body.systemInstruction.parts[0].text;
+  assert.ok(!sys2.includes('Việc cũ'), 'task 30+ days overdue left the prompt');
+  assert.match(sys2, /Mục tiêu năm/);
+  assert.equal(b.call({op: 'chatHistory', token: hani}).memory.length, 2, 'still kept in the file');
+  const backups = [...b.files.values()].filter((f) => /support-sale-hani-chat-.*-backup-/.test(f.name));
+  assert.equal(backups.filter((f) => !f.trashed).length, 14);
+  assert.ok(backups.some((f) => f.trashed), 'old backups trashed');
+});
+
+test('daily reminder email: due tasks for the memory account only; nothing when there is nothing to remind', () => {
+  let answer = 'OK';
+  const b = chatSetup(() => ({status: 200, body: {candidates: [{content: {parts: [{text: answer}]}}]}}));
+  b.props.set('GEMINI_API_KEY', 'gm');
+  const hani = b.tokenFor('hani@example.com');
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const now = Date.UTC(2099, 0, 10, 3, 0, 0) + 61000;
+  const before = b.mail.length;
+  assert.equal(b.ctx.dailyReminder_(now), 'Đã gửi 0 email nhắc việc.');
+  answer = `OK\n<<<NHỚ\n+ viec@Sample Lan!${day(now)}: Gọi chị Sample Lan\n+ viec!${day(now + 2 * 86400000)}: Nhập hàng\n+ viec!${day(now + 9 * 86400000)}: Việc xa\n>>>`;
+  b.call({op: 'chat', token: hani, text: 'nhớ giúp', mode: 'instant'});
+  assert.equal(b.ctx.dailyReminder_(now + 1000), 'Đã gửi 1 email nhắc việc.');
+  const m = b.mail.at(-1);
+  assert.equal(b.mail.length, before + 1);
+  assert.equal(m.to, 'hani@example.com');
+  assert.match(m.subject, /1 việc đến hạn hôm nay/);
+  assert.match(m.body, /ĐẾN HẠN[\s\S]*Sample Lan: Gọi chị Sample Lan[\s\S]*3 NGÀY TỚI[\s\S]*Nhập hàng/);
+  assert.ok(!m.body.includes('Việc xa'));
 });
 
 test('chat: daily cap across accounts; history trimmed to 20 turns of context', () => {
