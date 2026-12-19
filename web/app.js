@@ -99,6 +99,15 @@
   }
   const meta = () => { try { return JSON.parse(localStorage.getItem(META) || '{}'); } catch (e) { return {}; } };
   const setMeta = (m) => { try { localStorage.setItem(META, JSON.stringify(Object.assign(meta(), m))); } catch (e) { /* ignore */ } };
+  /* Colour theme, per device: 'rose' (default) or 'redblack' (red, black and white, wordmark "HANI"). */
+  const THEMES = [['rose', 'Hồng', 'Mặc định'], ['redblack', 'Đỏ đen · Hani', 'Đỏ, đen, trắng tối giản']];
+  const applyTheme = (t) => {
+    const id = THEMES.some((x) => x[0] === t) ? t : 'rose';
+    document.documentElement.dataset.theme = id;
+    const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = id === 'redblack' ? '#171a20' : '#c2185b';
+    return id;
+  };
+  applyTheme(meta().theme);
 
   /* ---------- helpers ---------- */
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -984,6 +993,10 @@
           <div class="actions" style="margin-top:12px"><button class="btn primary" data-act="save-settings">Lưu cài đặt</button></div>
           <p class="muted small">Mục tiêu số xe giao mỗi tháng, chức danh, quy trình… đặt trong 🗂 Hồ sơ ở trang Trợ lý AI.</p>
         </section>
+        <section class="card"><h2>Giao diện</h2><p class="sub">Màu của ứng dụng trên máy này</p>
+          <div class="themes">${THEMES.map(([id, name, note]) => `<button class="theme-pick ${(document.documentElement.dataset.theme || 'rose') === id ? 'on' : ''}" data-act="theme:${id}" aria-pressed="${(document.documentElement.dataset.theme || 'rose') === id}">
+            <span class="swatch sw-${id}"><i></i><i></i><i></i></span><b>${name}</b><small>${note}</small></button>`).join('')}</div>
+        </section>
         <section class="card"><h2>Sao lưu & chuyển máy</h2><p class="sub">Lần tải file sao lưu gần nhất: ${m.lastBackup ? fmtDate(m.lastBackup) : 'chưa có'}</p>
           <div class="actions"><button class="btn primary" data-act="backup">Tải file sao lưu (.json)</button><button class="btn" data-act="import">Nhập từ file sao lưu</button><button class="btn" data-act="csv">Xuất pipeline (CSV/Excel)</button></div>
           <p class="muted" style="font-size:13.5px">Đăng nhập ở máy nào cũng thấy cùng dữ liệu. Máy chủ giữ bản sao 14 ngày gần nhất; file tải về để cất riêng thêm. Nhập file sẽ thay toàn bộ dữ liệu hiện tại (có hỏi trước).</p>
@@ -1225,6 +1238,7 @@
     'msg-deal': (id) => messageModal({ dealId: id }),
     'copy-msg': () => copy($('#msgText').value),
     followed: (id) => { const s = L.clone(S); const c = s.customers.find((x) => x.id === id); c.nextFollowUp = L.addDays(today(), S.settings.followUpDays); persist(s, 'Hẹn lại ' + c.name + ' ngày ' + fmtDate(c.nextFollowUp)); },
+    theme: (id) => { setMeta({ theme: applyTheme(id) }); render(); },
     'save-settings': () => {
       const s = L.clone(S);
       s.settings.displayName = $('#setName').value.trim().slice(0, 60);
@@ -1363,7 +1377,7 @@
     document.title = 'Support Sale Hani';
     $('#nav').innerHTML = navHtml(false);
     $('#bottomNav').innerHTML = navHtml(true);
-    $('#main').innerHTML = `<div class="topline"><span id="sync"></span></div>` + (PAGES[UI.tab] || PAGES.today)();
+    $('#main').innerHTML = `<div class="topline"><span class="wordmark-sm" aria-hidden="true">HANI</span><span id="sync"></span></div>` + (PAGES[UI.tab] || PAGES.today)();
     renderSync();
     if (UI.tab === 'chat') chatScroll();
     const stage = $('#videoStage');

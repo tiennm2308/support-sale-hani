@@ -211,3 +211,53 @@ body.locked .shell, body.locked .bottom-nav { display: none; }
 .option .pill{align-self:flex-start}.option p{margin:0}
 .clone{border-top:1px solid var(--line);padding-top:10px}.sample-text{background:var(--bg);border-radius:8px;padding:10px 12px;font-size:16px;line-height:1.6;margin:4px 0}
 .check{display:flex;gap:8px;align-items:flex-start;margin:6px 0}.check input{margin-top:3px}.warn-text{color:var(--amber)}
+
+/* ---------- themes ---------- */
+.wordmark { display: none; }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr)); gap: 10px; }
+.theme-pick { display: grid; gap: 4px; text-align: left; padding: 12px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); cursor: pointer; }
+.theme-pick.on { border-color: var(--brand); } .theme-pick small { color: var(--muted); }
+.swatch { display: flex; gap: 4px; margin-bottom: 4px; } .swatch i { width: 26px; height: 26px; border-radius: 50%; border: 1px solid #0001; }
+.sw-rose i:nth-child(1) { background: #c2185b; } .sw-rose i:nth-child(2) { background: #fce4ec; } .sw-rose i:nth-child(3) { background: #fbf7f8; }
+.sw-redblack i:nth-child(1) { background: #e31937; } .sw-redblack i:nth-child(2) { background: #171a20; } .sw-redblack i:nth-child(3) { background: #fff; }
+
+/* Red, black and white: flat, minimal, square-ish corners, letter-spaced wordmark */
+[data-theme="redblack"] {
+  --bg: #f4f4f4; --card: #fff; --ink: #171a20; --muted: #5c5e62; --line: #e2e3e3; --brand: #e31937; --brand-ink: #fff;
+  --brand-soft: #fde8eb; --radius: 6px; --shadow: none;
+}
+[data-theme="redblack"] body { letter-spacing: 0.005em; }
+[data-theme="redblack"] .sidebar { background: #171a20; border-right: 0; color: #fff; }
+[data-theme="redblack"] .brand-mark, [data-theme="redblack"] .brand > div { display: none; }
+[data-theme="redblack"] .wordmark { display: block; color: #fff; font-weight: 600; font-size: 24px; letter-spacing: 0.42em; line-height: 1.1; padding: 4px 0 6px; }
+[data-theme="redblack"] .wordmark small { display: block; font-size: 10px; letter-spacing: 0.38em; color: #e31937; font-weight: 700; margin-bottom: 4px; }
+[data-theme="redblack"] .nav-btn { color: #c9cacc; border-radius: 4px; }
+[data-theme="redblack"] .nav-btn:hover { background: #ffffff14; color: #fff; }
+[data-theme="redblack"] .nav-btn.active { background: #fff; color: #171a20; box-shadow: inset 3px 0 0 #e31937; }
+[data-theme="redblack"] .sidebar-note { color: #8e8f93; }
+[data-theme="redblack"] .btn { border-radius: 4px; }
+[data-theme="redblack"] .btn:hover { border-color: #b5b7ba; }
+[data-theme="redblack"] .btn.primary { background: #171a20; border-color: #171a20; }
+[data-theme="redblack"] .btn.primary:hover { background: #393c41; }
+[data-theme="redblack"] .btn:focus-visible, [data-theme="redblack"] .nav-btn:focus-visible, [data-theme="redblack"] input:focus-visible,
+[data-theme="redblack"] select:focus-visible, [data-theme="redblack"] textarea:focus-visible { outline-color: #e31937; }
+[data-theme="redblack"] .stat.accent { background: #171a20; border-color: #171a20; box-shadow: inset 0 -3px 0 #e31937; }
+[data-theme="redblack"] .stat.accent span, [data-theme="redblack"] .stat.accent small { color: #c9cacc; }
+[data-theme="redblack"] .pill { background: #eeeeee; }
+[data-theme="redblack"] .pill.st-ordered { color: #b5122a; }
+[data-theme="redblack"] input, [data-theme="redblack"] select, [data-theme="redblack"] textarea { border-color: #d0d1d2; border-radius: 4px; }
+[data-theme="redblack"] tr.click:hover td { background: #f7f7f7; }
+[data-theme="redblack"] .item-card:hover { border-color: #b5b7ba; }
+[data-theme="redblack"] dialog { box-shadow: 0 20px 60px #0004; border-radius: 8px; }
+[data-theme="redblack"] .totals, [data-theme="redblack"] pre.message, [data-theme="redblack"] .bubble.assistant { background: #f4f4f4; }
+[data-theme="redblack"] .bar { background: #e2e3e3; }
+[data-theme="redblack"] body.locked .gate { background: #171a20; }
+[data-theme="redblack"] .gate-card { border-radius: 8px; box-shadow: none; }
+[data-theme="redblack"] .page-head h1 { font-weight: 600; letter-spacing: 0; }
+.wordmark-sm { display: none; }
+@media (max-width: 860px) {
+  [data-theme="redblack"] .topline { display: flex; align-items: center; }
+  [data-theme="redblack"] .wordmark-sm { display: block; margin-right: auto; font-weight: 600; font-size: 17px; letter-spacing: 0.42em; color: #171a20; border-left: 3px solid #e31937; padding-left: 8px; }
+  [data-theme="redblack"] .bottom-nav { background: #171a20; border-top: 0; }
+  [data-theme="redblack"] .bottom-nav .nav-btn.active { box-shadow: inset 0 3px 0 #e31937; }
+}

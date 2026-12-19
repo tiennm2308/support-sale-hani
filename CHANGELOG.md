@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2 (2026-12-20)
+- Theme "Đỏ đen · Hani" (Cài đặt → Giao diện, per device): red, black and white, flat, dark sidebar with a
+  letter-spaced HANI wordmark (also on the mobile top bar), dark bottom navigation. The pink theme stays the default.
+
 ## 0.8.1 (2026-12-19)
 - Connect Muse like a TV sign-in: `node tools/muse-worker.mjs --connect <API URL> --voice` makes its own secret on the
   Mac and sends only its hash with the device name; the Tạo video page shows "<device> muốn kết nối · mã 123 456"
