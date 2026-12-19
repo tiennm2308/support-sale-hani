@@ -190,3 +190,14 @@ test('video research helpers: request from an option, style text, pairing code, 
   for (const s of ['# T', 'Phương án: **POV**', '### Cảnh 1 · 0:00–0:03 · title', '- 🎙 Lời đọc: old', '- 🎥 Quay: xe · thấp', '- 🎙 Lời đọc: ご予約を (mời đặt)', '## Cảnh phụ nên quay sẵn', 'vui · 110 BPM · tìm: upbeat', '## Đăng bài', '#EV', '## Kiểm tra trước khi đăng']) assert.ok(md.includes(s), s);
   assert.deepEqual(L.videoMime((t) => t === 'video/webm;codecs=vp9,opus', true), {type: 'video/webm;codecs=vp9,opus', ext: 'webm'});
 });
+
+test('voice clone helpers: placement per scene with overrun, WAV bytes', () => {
+  const tl = L.videoTimeline([{seconds: 3}, {seconds: 4}]);
+  assert.deepEqual(L.voicePlacement(tl, [{scene: 1, ms: 2000}, {scene: 2, ms: 5000}, {scene: 9, ms: 1}]),
+    [{scene: 1, at: 0.15, end: 2.15, over: 0}, {scene: 2, at: 3.15, end: 8.15, over: 1.2}]);
+  const w = L.wavBytes(new Float32Array([0, 1, -1]), 24000);
+  assert.equal(w.length, 50);
+  assert.equal(String.fromCharCode(...w.slice(0, 4)) + String.fromCharCode(...w.slice(8, 12)), 'RIFFWAVE');
+  const v = new DataView(w.buffer);
+  assert.deepEqual([v.getUint32(24, true), v.getInt16(46, true), v.getInt16(48, true)], [24000, 32767, -32768]);
+});

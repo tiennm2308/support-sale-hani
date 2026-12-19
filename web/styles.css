@@ -209,3 +209,5 @@ body.locked .shell, body.locked .bottom-nav { display: none; }
 .pill.brand{background:color-mix(in srgb,var(--brand) 14%,transparent);color:var(--brand)}
 .agents .pill{margin-left:4px}
 .option .pill{align-self:flex-start}.option p{margin:0}
+.clone{border-top:1px solid var(--line);padding-top:10px}.sample-text{background:var(--bg);border-radius:8px;padding:10px 12px;font-size:16px;line-height:1.6;margin:4px 0}
+.check{display:flex;gap:8px;align-items:flex-start;margin:6px 0}.check input{margin-top:3px}.warn-text{color:var(--amber)}

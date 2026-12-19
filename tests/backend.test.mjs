@@ -581,3 +581,44 @@ test('video on Muse end to end: plan, segments (several at once), final merge an
   assert.equal(b.call({op: 'videoCrew', token: hani, kind: 'evil', storyboard: sb}).error, 'BAD_REQUEST');
   assert.ok(![...b.props.keys()].some((k) => k.startsWith('SSH_VID_v')), 'video job removed after the final merge');
 });
+
+test('voice clone: own sample with consent, Mac-only task (no API fallback), only the voice slot takes it, clips returned once from cache', () => {
+  const calls = [];
+  const b = chatSetup(({url}) => { calls.push(url); return {status: 500, body: {}}; });
+  const hani = b.tokenFor('hani@example.com'), owner = b.tokenFor('owner@example.com');
+  b.props.set('GEMINI_API_KEY', 'gm');
+  const audio = 'A'.repeat(4000);
+  assert.equal(b.call({op: 'videoVoiceSample', token: hani, audio, mime: 'audio/webm', seconds: 10}).error, 'BAD_REQUEST', 'consent required');
+  assert.equal(b.call({op: 'videoVoiceSample', token: hani, audio: 'A'.repeat(300000), mime: 'audio/webm', seconds: 10, consent: true}).error, 'BAD_REQUEST');
+  assert.equal(b.call({op: 'videoVoiceSample', token: hani, audio, mime: 'text/html', seconds: 10, consent: true}).error, 'BAD_REQUEST');
+  assert.equal(b.call({op: 'videoVoiceSample', token: hani, audio, mime: 'audio/webm;codecs=opus', seconds: 10, consent: true}).voiceSample, true);
+  const lines = [{scene: 1, text: 'ガソリン代、気になりませんか？', kana: 'ガソリン ダイ', style: 'happy', speed: 3}, {scene: 2, text: '静かです', style: 'evil'}, {scene: 99, text: 'x'}];
+  assert.equal(b.call({op: 'videoVoiceClone', token: hani, lines, lang: 'ja'}).error, 'BAD_REQUEST', 'Mac voice not running');
+  const {secret} = b.call({op: 'videoWorkerPair', token: owner});
+  b.call({op: 'videoWorker', secret, action: 'ping', tts: true});
+  assert.deepEqual(b.call({op: 'videoWorkerStatus', token: hani}).voice, {sample: true, ready: true});
+  assert.deepEqual(b.call({op: 'videoWorkerStatus', token: owner}).voice, {sample: false, ready: true}, 'samples are per account');
+  assert.equal(b.call({op: 'videoVoiceClone', token: owner, lines, lang: 'ja'}).error, 'BAD_REQUEST', 'owner has no sample');
+  assert.equal(b.call({op: 'videoVoiceClone', token: hani, lines, lang: 'vi'}).error, 'BAD_REQUEST', 'Vietnamese not supported');
+  const q = b.call({op: 'videoVoiceClone', token: hani, lines, lang: 'ja', engine: 'gemini'});
+  assert.equal(q.status, 'queued', 'Mac-only even when Gemini is asked');
+  assert.equal(b.call({op: 'videoWorker', secret, action: 'next'}).job, null, 'Muse slots never take voice tasks');
+  const job = b.call({op: 'videoWorker', secret, action: 'next', tts: true, only: 'tts'}).job;
+  assert.equal(job.step, 'tts'); assert.equal(job.prompt, undefined);
+  assert.deepEqual(job.tts.lines.map((l) => [l.scene, l.style, l.speed]), [[1, 'happy', 1.2], [2, '', 1]]);
+  assert.deepEqual(b.call({op: 'videoWorker', secret, action: 'sample', id: job.id}), {ok: true, audio, mime: 'audio/webm'});
+  const big = 'B'.repeat(150000);
+  b.call({op: 'videoWorker', secret, action: 'done', id: job.id, text: JSON.stringify({clips: [{scene: 1, ms: 2360, b64: big}, {scene: 2, ms: 2880, b64: 'QUJD'}, {scene: 3, b64: '<bad>'}]})});
+  assert.ok(![...b.props.values()].some((v) => String(v).includes('BBBBBBBBBB')), 'audio results are not kept in Script Properties');
+  const got = b.call({op: 'videoTaskGet', token: hani, id: q.taskId});
+  assert.equal(got.status, 'done'); assert.equal(got.result.engine, 'mac');
+  assert.deepEqual(got.result.clips.map((c) => [c.scene, c.ms, c.b64.length]), [[1, 2360, 150000], [2, 2880, 4]]);
+  assert.ok(calls.length === 0, 'no AI API call for the voice clone');
+  // Failure on the Mac → error, no fallback.
+  const q2 = b.call({op: 'videoVoiceClone', token: hani, lines, lang: 'en'}), j2 = b.call({op: 'videoWorker', secret, action: 'next', tts: true, only: 'tts'}).job;
+  b.call({op: 'videoWorker', secret, action: 'fail', id: j2.id, error: 'python lỗi'});
+  assert.match(b.call({op: 'videoTaskGet', token: hani, id: q2.taskId}).error, /^Giọng nhân bản: python lỗi/);
+  // Delete the sample.
+  assert.equal(b.call({op: 'videoVoiceSample', token: hani, delete: true}).voiceSample, false);
+  assert.ok(![...b.props.keys()].some((k) => k.startsWith('SSH_VS_')), 'sample removed');
+});

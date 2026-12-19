@@ -77,3 +77,23 @@ Xem `ARCHITECTURE.md` cho sơ đồ và ranh giới bảo mật.
 3. Chạy `node tools/muse-worker.mjs` khi muốn Muse làm việc (không phải LaunchAgent; Ctrl+C để dừng).
 4. Song song: `node tools/muse-worker.mjs --setup-slots 3`, đăng nhập Muse một lần cho mỗi slot mới theo lệnh in ra,
    rồi `node tools/muse-worker.mjs` (dùng 3 slot). Máy tắt thì các bước tự chuyển sang Gemini.
+
+### Giọng nhân bản (máy Mac của chủ tài khoản)
+
+Hani thu một câu mẫu (5–20 giây) bằng mic của máy đang mở trang, đánh dấu đồng ý. Máy Mac đọc lời từng cảnh bằng
+giọng đó (mô hình mã nguồn mở Fun-CosyVoice3, chạy CPU, khoảng 15 giây xử lý cho mỗi giây giọng). Chỉ tiếng Nhật và
+tiếng Anh. Cài một lần (khoảng 6 GB, ngoài repo):
+
+```bash
+mkdir -p ~/AI-Workspace/tools/voice-clone && cd ~/AI-Workspace/tools/voice-clone
+git clone --recursive --depth 1 https://github.com/FunAudioLLM/CosyVoice.git
+uv venv -p 3.10 .venv
+uv pip install -p .venv/bin/python "setuptools<70" wheel numpy==1.26.4 torch==2.2.2 torchaudio==2.2.2 numba==0.60.0 llvmlite==0.43.0
+uv pip install -p .venv/bin/python --no-build-isolation openai-whisper==20231117
+grep -v -E "^--|deepspeed|tensorrt|onnxruntime-gpu|gradio|fastapi|uvicorn|tensorboard|^torch|grpcio" CosyVoice/requirements.txt > req-mac.txt
+uv pip install -p .venv/bin/python numba==0.60.0 llvmlite==0.43.0 -r req-mac.txt "fugashi[unidic-lite]" pykakasi
+cd CosyVoice && ../.venv/bin/python -c "from huggingface_hub import snapshot_download as d; d('FunAudioLLM/Fun-CosyVoice3-0.5B-2512', local_dir='pretrained_models/Fun-CosyVoice3-0.5B', allow_patterns=['cosyvoice3.yaml','llm.pt','flow.pt','hift.pt','campplus.onnx','speech_tokenizer_v3.onnx','spk2info.pt','CosyVoice-BlankEN/*'])"
+```
+
+Cần `ffmpeg` (`/usr/local/bin/ffmpeg`). Chạy worker kèm giọng: `node tools/muse-worker.mjs --voice` (một việc giọng mỗi
+lúc, cạnh các slot Muse).

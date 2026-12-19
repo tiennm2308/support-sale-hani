@@ -11,7 +11,7 @@ const LLM_HOSTS = ['https://api.openai.com/', 'https://generativelanguage.google
 export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test-client', tokens = {}, clock, openai, llm} = {}) {
   const props = new Map([['ALLOWED_EMAILS', allowedEmail], ['GOOGLE_CLIENT_ID', clientId]]);
   const openaiCalls = [], llmCalls = [];
-  const mail = [], files = new Map(), fetches = [];
+  const mail = [], files = new Map(), fetches = [], cache = new Map();
   let fileSeq = 0, mailQuota = 100;
   const file = (id) => {
     const f = files.get(id); if (!f) throw new Error('No file ' + id);
@@ -32,6 +32,10 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
       deleteProperty: (k) => { props.delete(k); },
     })},
     LockService: {getScriptLock: () => ({tryLock: () => true, releaseLock() {}})},
+    CacheService: {getScriptCache: () => ({ // values ≤ 100 KB like Apps Script
+      putAll: (o) => { for (const [k, v] of Object.entries(o)) { if (String(v).length > 100000) throw new Error('cache value too large'); cache.set(k, String(v)); } },
+      getAll: (keys) => Object.fromEntries(keys.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)])),
+    })},
     Utilities: {
       getUuid: () => randomUUID(),
       DigestAlgorithm: {SHA_256: 'sha256'}, Charset: {UTF_8: 'utf8'},

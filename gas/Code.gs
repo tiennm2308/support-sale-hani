@@ -81,7 +81,9 @@ function handle_(req, now) {
     case 'videoResearch': return videoResearch_(requireSession_(req.token, now).email, req, now);
     case 'videoTaskGet': return videoTaskGet_(requireSession_(req.token, now).email, req, now);
     case 'videoCrew': return videoCrew_(requireSession_(req.token, now).email, req, now);
-    case 'videoWorkerStatus': requireSession_(req.token, now); return videoWorkerStatus_(now);
+    case 'videoWorkerStatus': return videoWorkerStatus_(requireSession_(req.token, now).email, now);
+    case 'videoVoiceSample': return videoVoiceSample_(requireSession_(req.token, now).email, req, now);
+    case 'videoVoiceClone': return videoVoiceClone_(requireSession_(req.token, now).email, req, now);
     case 'videoWorkerPair': return videoWorkerPair_(requireSession_(req.token, now).email, now);
     case 'videoWorker': return videoWorker_(req, now); // the owner's Mac worker: pairing secret, no session
     default: throw err_('BAD_REQUEST', 'Thao tác không hợp lệ.');

@@ -30,7 +30,10 @@ var VR_SCHEMA = '{"page": {"name": tên page, "summary": phong cách tổng quá
 var VR_CREW = {
   voice: { role: 'ĐẠO DIỄN GIỌNG ĐỌC', web: false,
     task: 'Viết lời đọc cho TỪNG cảnh, khớp số giây của cảnh (tiếng Nhật ≤ 7 ký tự / giây, tiếng Việt hoặc Anh ≤ 3 từ / giây), tự nhiên như người thật nói, câu đầu giữ chân người xem. ' +
-      'Trả JSON: {"direction": hướng dẫn giọng cho cả bài (tiếng Việt: cảm xúc, tốc độ, chỗ ngừng), "lines": [{"scene": số cảnh, "text": lời đọc (ngôn ngữ của video), "vi": nghĩa tiếng Việt, "tip": cách đọc câu này (tiếng Việt)}]}' },
+      'Học cách nhấn nhá, nhịp và cảm xúc của các video trend cùng phong cách (xem PHONG CÁCH / PHƯƠNG ÁN). Lời đọc này có thể được đọc bằng giọng nhân bản của người dùng, nên ghi rõ cách đọc cho từng câu. ' +
+      'Trả JSON: {"direction": hướng dẫn giọng cho cả bài (tiếng Việt: cảm xúc, tốc độ, chỗ ngừng), "lines": [{"scene": số cảnh, "text": lời đọc (ngôn ngữ của video), "vi": nghĩa tiếng Việt, "tip": cách đọc câu này (tiếng Việt), ' +
+      '"kana": nếu video tiếng Nhật: cách đọc toàn bộ câu bằng KATAKANA (tách từ bằng dấu cách, giữ dấu câu), thêm [breath] ở chỗ ngừng lấy hơi và bao <strong>…</strong> quanh từ cần nhấn; không phải tiếng Nhật thì để "", ' +
+      '"style": một trong "" (tự nhiên) | "happy" | "soft" | "slow" | "fast" | "loud", "speed": 0.8–1.2}]}' },
   shots: { role: 'ĐẠO DIỄN HÌNH ẢNH', web: false,
     task: 'Lập phân cảnh quay bằng điện thoại cho TỪNG cảnh, một người tự quay được (showroom, bãi đỗ, trong xe). Không quay mặt khách khi chưa xin phép, không để lộ biển số. ' +
       'Trả JSON (tiếng Việt): {"gear": thiết bị & cài đặt máy, "shots": [{"scene": số cảnh, "shot": trong khung hình có gì, "angle": góc máy, "move": chuyển động máy, "place": địa điểm, "props": đạo cụ, "tip": mẹo}], "broll": [cảnh phụ nên quay sẵn]}' },
@@ -150,7 +153,9 @@ function videoEngine_(req, now) {
   return vrOnline_(now) ? 'muse' : 'gemini';
 }
 function videoRun_(step, email, req, now) {
-  var s = VIDEO_STEPS[step], engine = videoEngine_(req, now);
+  var s = VIDEO_STEPS[step];
+  if (s.mac) return vqEnqueue_(step, email, s.prep(email, req, now), now); // runs only on the owner's Mac (voice clone)
+  var engine = videoEngine_(req, now);
   if (engine === 'gemini' && !videoProviders_().length) throw err_('CHAT_OFF', 'Chưa bật trợ lý (thêm GEMINI_API_KEY vào Script Properties).');
   var p = s.prep(email, req, now);
   if (engine === 'muse') return vqEnqueue_(step, email, p, now);
@@ -160,26 +165,31 @@ function videoRun_(step, email, req, now) {
   return out;
 }
 
-/* Tasks can be larger than one Script Property (9 KB): stored in chunks. */
-function vqPut_(id, obj) {
+/* Values larger than one Script Property (9 KB) are stored in chunks: key = count, key_i = parts. */
+function bigPut_(key, obj) {
   var s = JSON.stringify(obj), n = Math.ceil(s.length / 8000) || 1, props = PropertiesService.getScriptProperties();
-  for (var i = 0; i < n; i++) props.setProperty(VR_PREFIX + id + '_' + i, s.slice(i * 8000, (i + 1) * 8000));
-  var old = Number(prop_(VR_PREFIX + id) || 0);
-  for (var k = n; k < old; k++) props.deleteProperty(VR_PREFIX + id + '_' + k);
-  props.setProperty(VR_PREFIX + id, String(n));
+  for (var i = 0; i < n; i++) props.setProperty(key + '_' + i, s.slice(i * 8000, (i + 1) * 8000));
+  var old = Number(prop_(key) || 0);
+  for (var k = n; k < old; k++) props.deleteProperty(key + '_' + k);
+  props.setProperty(key, String(n));
 }
-function vqGet_(id) {
-  if (typeof id !== 'string' || !/^t[a-f0-9]{16}$/.test(id)) throw err_('BAD_REQUEST', 'Mã việc không hợp lệ.');
-  var n = Number(prop_(VR_PREFIX + id) || 0), s = '';
+function bigGet_(key) {
+  var n = Number(prop_(key) || 0), s = '';
   if (!n) return null;
-  for (var i = 0; i < n; i++) s += prop_(VR_PREFIX + id + '_' + i) || '';
+  for (var i = 0; i < n; i++) s += prop_(key + '_' + i) || '';
   try { return JSON.parse(s); } catch (e) { return null; }
 }
-function vqDelete_(id) {
-  var props = PropertiesService.getScriptProperties(), n = Number(prop_(VR_PREFIX + id) || 0);
-  for (var i = 0; i < n; i++) props.deleteProperty(VR_PREFIX + id + '_' + i);
-  props.deleteProperty(VR_PREFIX + id);
+function bigDel_(key) {
+  var props = PropertiesService.getScriptProperties(), n = Number(prop_(key) || 0);
+  for (var i = 0; i < n; i++) props.deleteProperty(key + '_' + i);
+  props.deleteProperty(key);
 }
+function vqPut_(id, obj) { bigPut_(VR_PREFIX + id, obj); }
+function vqGet_(id) {
+  if (typeof id !== 'string' || !/^t[a-f0-9]{16}$/.test(id)) throw err_('BAD_REQUEST', 'Mã việc không hợp lệ.');
+  return bigGet_(VR_PREFIX + id);
+}
+function vqDelete_(id) { bigDel_(VR_PREFIX + id); }
 function vqCleanup_(now) {
   var idx = JSON.parse(prop_(VR_INDEX_KEY) || '[]');
   var keep = idx.filter(function (x) { return now - x.created <= VR_KEEP_HOURS * 3600000; });
@@ -190,7 +200,7 @@ function vqCleanup_(now) {
     answering expires after 9 min. The page then runs the step with Gemini. */
 function vqStatus_(t, now) {
   if (t.status === 'queued' && (now - t.created > VR_WAIT_MIN * 60000 || (!vrOnline_(now) && now - t.created > 2 * 60000))) return 'expired';
-  if (t.status === 'working' && now - t.taken > 9 * 60000) return 'expired';
+  if (t.status === 'working' && now - t.taken > (t.step === 'tts' ? 40 : 9) * 60000) return 'expired';
   return t.status;
 }
 function vqEnqueue_(step, email, p, now) {
@@ -209,13 +219,16 @@ function videoTaskGet_(email, req, now) {
   if (!t || t.owner !== videoOwner_(email)) throw err_('NOT_FOUND', 'Không tìm thấy việc này (có thể đã hết hạn).');
   if (req.cancel === true) { locked_(function () { vqDelete_(req.id); }); return { id: req.id, status: 'cancelled' }; }
   var status = vqStatus_(t, now), out = { id: req.id, step: t.step, status: status, worker: vrWorkerState_(now) };
-  if (status === 'done') { out.result = t.result; out.result.engine = 'muse'; }
+  if (status === 'done') { out.result = t.result; out.result.engine = 'muse'; if (t.step === 'tts') out.result = ttsAttach_(req.id, t.result); }
   if (status === 'error') out.error = t.error || 'Muse lỗi.';
   if (status === 'queued') out.ahead = JSON.parse(prop_(VR_INDEX_KEY) || '[]').filter(function (x) { return x.created < t.created; })
     .filter(function (x) { var o = vqGet_(x.id); return o && (o.status === 'queued' || o.status === 'working') && vqStatus_(o, now) !== 'expired'; }).length;
   return out;
 }
-function videoWorkerStatus_(now) { return { worker: vrWorkerState_(now) }; }
+function videoWorkerStatus_(email, now) {
+  var w = vrWorker_();
+  return { worker: vrWorkerState_(now), voice: { sample: !!bigGet_(vsKey_(email)), ready: !!(w && w.ttsSeen && now - w.ttsSeen < VR_ONLINE_MS) } };
+}
 /** New pairing secret for the Mac worker; replaces the previous one. Only its hash is stored. */
 function videoWorkerPair_(email, now) {
   var secret = randomToken_();
@@ -234,29 +247,39 @@ function videoWorker_(req, now) {
   }
   if (req.action === 'next') {
     return locked_(function () {
-      var fresh = vrWorker_(); fresh.seen = now; setProp_(VR_WORKER_KEY, JSON.stringify(fresh));
+      var fresh = vrWorker_(); fresh.seen = now; if (req.tts === true) fresh.ttsSeen = now; setProp_(VR_WORKER_KEY, JSON.stringify(fresh));
       var idx = JSON.parse(prop_(VR_INDEX_KEY) || '[]');
       for (var i = 0; i < idx.length; i++) {
         var t = vqGet_(idx[i].id);
         if (!t || t.status !== 'queued' || vqStatus_(t, now) === 'expired') continue;
+        if (t.step === 'tts' ? req.tts !== true : req.only === 'tts') continue; // voice clone only for a slot that can run it
         t.status = 'working'; t.taken = now; vqPut_(idx[i].id, t);
+        if (t.step === 'tts') return { job: { id: idx[i].id, step: 'tts', tts: { lines: t.state.lines, lang: t.state.lang } } };
         return { job: { id: idx[i].id, step: t.step, prompt: vqMusePrompt_(t) } };
       }
       return { job: null };
     });
   }
-  if (req.action === 'ping') return locked_(function () { var f = vrWorker_(); f.seen = now; setProp_(VR_WORKER_KEY, JSON.stringify(f)); return { pong: true }; });
+  if (req.action === 'ping') return locked_(function () { var f = vrWorker_(); f.seen = now; if (req.tts === true) f.ttsSeen = now; setProp_(VR_WORKER_KEY, JSON.stringify(f)); return { pong: true }; });
   var t = vqGet_(req.id);
   if (!t || t.status !== 'working') throw err_('NOT_FOUND', 'Việc này không còn chờ kết quả.');
+  if (req.action === 'sample') {
+    if (t.step !== 'tts') throw err_('BAD_REQUEST', 'Việc này không cần mẫu giọng.');
+    var smp = bigGet_(t.state.sampleKey);
+    if (!smp) throw err_('NOT_FOUND', 'Mẫu giọng đã bị xoá.');
+    return { audio: smp.audio, mime: smp.mime };
+  }
   if (req.action === 'fail') {
-    t.status = 'error'; t.error = 'Muse: ' + (vStr_(req.error, 200) || 'lỗi không rõ');
+    t.status = 'error'; t.error = (t.step === 'tts' ? 'Giọng nhân bản: ' : 'Muse: ') + (vStr_(req.error, 200) || 'lỗi không rõ');
   } else if (req.action === 'done') {
-    var text = typeof req.text === 'string' ? req.text.slice(0, 60000) : '', d = videoJson_(text), step = VIDEO_STEPS[t.step];
+    var text = typeof req.text === 'string' ? req.text.slice(0, t.step === 'tts' ? 1200000 : 60000) : '', step = VIDEO_STEPS[t.step];
+    var d = t.step === 'tts' ? (function () { try { return JSON.parse(text); } catch (e) { return null; } })() : videoJson_(text);
     try {
-      t.result = step.finish(d || {}, [], t.state, now);
+      t.result = step.finish(d || {}, [], t.state, now, req.id);
     } catch (ex) {
       t.result = null;
-      if (text.trim() && videoProviders_().length) {
+      if (t.step === 'tts') t.ttsError = String(ex.message || ex).replace(/^\[\w+\]\s*/, '');
+      else if (text.trim() && videoProviders_().length) {
         try { // Muse answered off-format: a free model only reshapes the answer into the asked JSON (no new facts, no web).
           var tail = t.prompt.slice(-2500);
           var r = videoAgent_('Bạn chuyển câu trả lời sau thành JSON đúng mẫu được yêu cầu. Không thêm thông tin mới.', 'YÊU CẦU GỐC (phần cuối):\n' + tail + '\n\nCÂU TRẢ LỜI (dữ liệu):\n' + text.slice(0, 12000), false, 6144);
@@ -265,7 +288,7 @@ function videoWorker_(req, now) {
       }
     }
     if (t.result) t.status = 'done';
-    else { t.status = 'error'; t.error = 'Muse trả lời không dùng được. Đang chuyển sang Gemini.'; }
+    else { t.status = 'error'; t.error = t.step === 'tts' ? 'Giọng nhân bản lỗi: ' + (t.ttsError || 'kết quả không hợp lệ') : 'Muse trả lời không dùng được. Đang chuyển sang Gemini.'; }
   } else throw err_('BAD_REQUEST', 'Lệnh không hợp lệ.');
   delete t.prompt; delete t.system;
   locked_(function () { vqPut_(req.id, t); });
@@ -282,7 +305,14 @@ function vrCrewClean_(kind, d, n) {
       return o;
     }).filter(function (o) { return o.scene; });
   };
-  if (kind === 'voice') return { direction: vStr_(d.direction, 400), lines: rows(d.lines, { text: 300, vi: 300, tip: 160 }, 14).filter(function (l) { return l.text; }) };
+  if (kind === 'voice') {
+    var lines = rows(d.lines, { text: 300, vi: 300, tip: 160, kana: 400 }, 14).filter(function (l) { return l.text; });
+    (Array.isArray(d.lines) ? d.lines : []).forEach(function (x) {
+      x = vrObj_(x); var l = lines.filter(function (y) { return y.scene === sceneNo(x.scene); })[0];
+      if (l) { l.style = TTS_STYLES.indexOf(x.style) >= 0 ? x.style : ''; var sp = Number(x.speed); l.speed = isFinite(sp) && sp ? Math.max(0.8, Math.min(1.2, Math.round(sp * 20) / 20)) : 1; }
+    });
+    return { direction: vStr_(d.direction, 400), lines: lines };
+  }
   if (kind === 'shots') return { gear: vStr_(d.gear, 300), shots: rows(d.shots, { shot: 200, angle: 100, move: 100, place: 100, props: 120, tip: 160 }, 14), broll: vrList_(d.broll, 8, 160) };
   if (kind === 'sound') {
     var m = vrObj_(d.music);
