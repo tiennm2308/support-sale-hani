@@ -16,6 +16,7 @@
  *   MEMORY_EMAILS      (optional) accounts whose chats and long-term memory are stored; default: the first
  *                      address in ALLOWED_EMAILS. Other accounts can chat but nothing is kept.
  *   CHAT_DAILY_LIMIT   (optional) chat replies per day for all users together, default 150
+ *   VIDEO_DAILY_LIMIT  (optional) videos per day (each = 1 plan + one call per segment + 1 final), default 10
  */
 var SESSION_TTL_MS = 48 * 60 * 60 * 1000;
 var OTP_TTL_MS = 10 * 60 * 1000;
@@ -74,6 +75,9 @@ function handle_(req, now) {
     case 'styleSave': return styleSave_(requireSession_(req.token, now).email, req.text, now);
     case 'chatHistory': return chatHistory_(requireSession_(req.token, now).email);
     case 'chatClear': return chatClear_(requireSession_(req.token, now).email, now);
+    case 'videoPlan': return videoPlan_(requireSession_(req.token, now).email, req, now);
+    case 'videoSegment': return videoSegment_(requireSession_(req.token, now).email, req, now);
+    case 'videoFinal': return videoFinal_(requireSession_(req.token, now).email, req, now);
     default: throw err_('BAD_REQUEST', 'Thao tác không hợp lệ.');
   }
 }
