@@ -136,7 +136,7 @@
   /* ---------- navigation ---------- */
   const NAV = [
     ['chat', 'Trợ lý AI', '✦'], ['today', 'Hôm nay', '◎'], ['deals', 'Pipeline', '▤'], ['customers', 'Khách hàng', '☺'],
-    ['models', 'Mẫu xe & giá', '◈'], ['messages', 'Tin nhắn mẫu', '✉'], ['settings', 'Cài đặt & sao lưu', '⚙'],
+    ['models', 'Mẫu xe & giá', '◈'], ['messages', 'Tin nhắn mẫu', '✉'], ['video', 'Tạo video', '▶'], ['settings', 'Cài đặt & sao lưu', '⚙'],
   ];
   const SHORT = { chat: 'Trợ lý', today: 'Hôm nay', deals: 'Pipeline', customers: 'Khách', models: 'Mẫu xe' };
   function navHtml(short) {
@@ -248,7 +248,7 @@
     const x = session();
     if (SYNC.dirty) await saveNow();
     if (x) { try { await api('logout', { token: x.token }); } catch (e) { /* session is dropped locally anyway */ } }
-    setSession(null); S = null; SYNC.dirty = false; UI.msgCustomer = ''; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
+    setSession(null); videoReset(); V.request = ''; S = null; SYNC.dirty = false; UI.msgCustomer = ''; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     $('#main').innerHTML = ''; LOGIN.error = ''; LOGIN.step = 'google';
     showLogin();
@@ -262,6 +262,7 @@
     'Soạn tin cảm ơn khách sau buổi lái thử (tiếng Nhật kính ngữ, kèm dịch)',
     'Khách nói "để tôi suy nghĩ thêm". Mình nên trả lời và theo dõi thế nào?',
     'Tra trợ cấp (補助金) cho khách: mẫu xe … ở khu vực … (trung ương, tỉnh, thành phố, hạn nộp, giá thực trả) và cách nói với khách',
+    'Tạo video: ',
     'Nhớ giúp mình: ',
   ];
   async function loadChatHistory() {
@@ -279,6 +280,11 @@
     text = String(text || '').trim();
     if (!text || UI.chatBusy) return;
     if (text.length > 4000) return toast('Tin nhắn tối đa 4000 ký tự');
+    if (/^(tạo|làm|dựng)\s+(một\s+|1\s+|cái\s+)?video\b/i.test(text)) {
+      // Video requests go to the studio: coordinator + segment agents + merge, then render.
+      UI.chatDraft = ''; V.request = text.replace(/^(tạo|làm|dựng)\s+(một\s+|1\s+|cái\s+)?video\s*[:：]?\s*/i, '') || text;
+      UI.tab = 'video'; if (vBusy()) return render(); return videoStart();
+    }
     const x = session(); if (!x) return authExpired();
     UI.chat.push({ role: 'user', text, mode: UI.chatMode }); UI.chatDraft = ''; UI.chatBusy = true; render(); chatScroll();
     try {
@@ -577,6 +583,142 @@
       </div>`;
   };
 
+  /* ---------- video studio: coordinator → one agent per segment (parallel) → coordinator merge → canvas → file ---------- */
+  const V = UI.video = { request: '', aspect: '9:16', seconds: 30, lang: 'ja', palette: 'dark', modelIds: [], phase: 'idle', jobId: '', brief: null, segs: [],
+    storyboard: null, images: {}, result: null, error: '', progress: 0 };
+  const VCANVAS = document.createElement('canvas');
+  VCANVAS.className = 'video-canvas'; VCANVAS.setAttribute('aria-label', 'Khung xem trước video');
+  const VSTATUS = { wait: ['Chờ', ''], run: ['Đang làm…', 'amber'], done: ['Xong', 'done'], error: ['Lỗi', 'red'] };
+  const vBusy = () => ['plan', 'segments', 'final', 'rendering'].includes(V.phase);
+  function videoReset() {
+    SSHVideo.stop();
+    if (V.result) URL.revokeObjectURL(V.result.url);
+    Object.values(V.images).forEach((img) => URL.revokeObjectURL(img.src));
+    Object.assign(V, { phase: 'idle', jobId: '', brief: null, segs: [], storyboard: null, images: {}, result: null, error: '', progress: 0 });
+  }
+  function videoError(e) {
+    if (e.code === 'AUTH_REQUIRED') return authExpired();
+    V.error = e.message || 'Có lỗi.';
+  }
+  async function videoRunSeg(i) {
+    const x = session(); if (!x) return authExpired();
+    V.segs[i] = { status: 'run' }; render();
+    try {
+      const r = await api('videoSegment', { token: x.token, jobId: V.jobId, index: i });
+      V.segs[i] = { status: 'done', result: r };
+    } catch (e) { V.segs[i] = { status: 'error', error: e.message }; if (e.code === 'AUTH_REQUIRED') authExpired(); }
+    render();
+  }
+  async function videoFinal() {
+    const x = session(); if (!x) return authExpired();
+    V.phase = 'final'; render();
+    try {
+      const r = await api('videoFinal', { token: x.token, jobId: V.jobId });
+      V.storyboard = r.storyboard; V.phase = 'ready'; V.error = '';
+    } catch (e) { V.phase = 'segments'; videoError(e); }
+    render(); videoStill();
+  }
+  async function videoStart() {
+    if (vBusy()) return;
+    const request = V.request.trim();
+    if (!request) { V.error = 'Mô tả video bạn muốn làm.'; return render(); }
+    const x = session(); if (!x) return authExpired();
+    videoReset(); V.request = request; V.phase = 'plan'; render();
+    try {
+      const r = await api('videoPlan', { token: x.token, request, aspect: V.aspect, seconds: V.seconds, lang: V.lang, context: L.videoContext(S, V.modelIds) });
+      V.jobId = r.jobId; V.brief = r.brief; V.segs = r.brief.segments.map(() => ({ status: 'wait' })); V.phase = 'segments'; render();
+    } catch (e) { V.phase = 'idle'; videoError(e); return render(); }
+    await Promise.all(V.brief.segments.map((s, i) => videoRunSeg(i)));
+    if (V.segs.every((s) => s.status === 'done')) await videoFinal();
+  }
+  function videoStill() {
+    if (!V.storyboard || !V.storyboard.scenes.length) return;
+    try { SSHVideo.still(VCANVAS, V.storyboard, 1.2, { palette: V.palette, images: V.images, signature: S.settings.displayName }); } catch (e) { /* drawing errors are shown on play */ }
+  }
+  async function videoPlay(record) {
+    if (!V.storyboard || V.phase === 'rendering') return;
+    if (record) { if (V.result) URL.revokeObjectURL(V.result.url); V.result = null; V.phase = 'rendering'; V.progress = 0; render(); }
+    try {
+      const out = await SSHVideo.play(VCANVAS, V.storyboard, { palette: V.palette, images: V.images, signature: S.settings.displayName, record,
+        onProgress: (p) => { V.progress = p; const el = $('#videoProg'); if (el) el.style.width = Math.round(p * 100) + '%'; } });
+      if (record && out) V.result = { url: URL.createObjectURL(out.blob), ext: out.ext, size: out.blob.size };
+    } catch (e) { V.error = e.message; }
+    if (record) V.phase = 'ready';
+    render();
+  }
+  function videoScript() {
+    const sb = V.storyboard, tl = L.videoTimeline(sb.scenes);
+    const t = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+    return [sb.title, ''].concat(tl.items.map((it, i) => `[${t(it.start)}–${t(it.end)}] Cảnh ${i + 1}\n${it.scene.narration || it.scene.caption || it.scene.heading}`))
+      .concat(sb.post ? ['', '— Chú thích bài đăng —', sb.post] : []).join('\n\n');
+  }
+  PAGES.video = function () {
+    const busy = vBusy(), b = V.brief;
+    const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    let html = `
+      <div class="page-head"><div><h1>Tạo video</h1><p>Điều phối chia việc → mỗi mảng một trợ lý làm song song → điều phối ghép, kiểm tra → dựng thành file video ngay trên máy</p></div></div>
+      <section class="card video-form"><div class="fields">
+        <label class="field full"><span>Bạn muốn video thế nào?</span><textarea id="vRequest" rows="3" maxlength="1500" placeholder="Ví dụ: Video 30 giây cho gia đình có con nhỏ: lợi ích xe điện, chi phí sạc so với xăng, trợ cấp ở 東京都, mời đặt lái thử" ${busy ? 'disabled' : ''}>${esc(V.request)}</textarea></label>
+        <label class="field"><span>Khổ</span><select id="vAspect" ${busy ? 'disabled' : ''}>${opt([['9:16', 'Dọc 9:16 (Reels, TikTok, LINE)'], ['16:9', 'Ngang 16:9 (YouTube, màn hình)'], ['1:1', 'Vuông 1:1']], V.aspect)}</select></label>
+        <label class="field"><span>Độ dài</span><select id="vSeconds" ${busy ? 'disabled' : ''}>${opt([[15, '15 giây'], [30, '30 giây'], [45, '45 giây'], [60, '60 giây']], V.seconds)}</select></label>
+        <label class="field"><span>Chữ trên video</span><select id="vLang" ${busy ? 'disabled' : ''}>${opt([['ja', '日本語 (khách Nhật)'], ['vi', 'Tiếng Việt'], ['en', 'English']], V.lang)}</select></label>
+        <label class="field"><span>Màu</span><select id="vPalette">${opt(Object.entries(SSHVideo.PALETTES).map(([k, p]) => [k, p.label]), V.palette)}</select></label>
+      </div>
+      ${S.models.filter((m) => m.active).length ? `<div class="chips" role="group" aria-label="Mẫu xe dùng làm dữ liệu">${S.models.filter((m) => m.active).map((m) => `<button class="chip ${V.modelIds.includes(m.id) ? 'active' : ''}" data-act="vmodel:${m.id}" ${busy ? 'disabled' : ''}>${esc(m.name + (m.trim ? ' · ' + m.trim : ''))}</button>`).join('')}</div><p class="muted small">Chọn mẫu xe để trợ lý dùng giá & ghi chú bạn đã nhập. Không gửi dữ liệu khách hàng.</p>` : ''}
+      <div class="actions" style="margin-top:10px"><button class="btn primary" data-act="vstart" ${busy ? 'disabled' : ''}>${V.phase === 'idle' ? '🎬 Tạo video' : '🎬 Tạo lại từ đầu'}</button></div>
+      ${V.error ? `<div class="notice red">${esc(V.error)}</div>` : ''}</section>`;
+    if (V.phase !== 'idle') {
+      const row = (ico, name, task, st, extra) => `<li><span class="agent-ico" aria-hidden="true">${ico}</span><div class="grow"><b>${esc(name)}</b><small>${esc(task)}</small></div><span class="pill ${VSTATUS[st][1]}">${VSTATUS[st][0]}</span>${extra || ''}</li>`;
+      const planSt = V.phase === 'plan' ? 'run' : 'done';
+      const finalSt = V.phase === 'final' ? 'run' : V.storyboard ? 'done' : 'wait';
+      html += `<section class="card"><h2>Đội sản xuất${b ? ': ' + esc(b.title) : ''}</h2>${b ? `<p class="sub">${esc(b.goal)} · ${esc(b.audience)} · ${esc(b.tone)}</p>` : ''}
+        <ul class="list agents">
+          ${row('🧭', 'Điều phối · lập kế hoạch', 'Hiểu yêu cầu, chia thành các mảng', planSt)}
+          ${b ? b.segments.map((s, i) => row('🧩', `Mảng ${i + 1} · ${s.role}`, `${s.task} (${s.seconds}s)`, (V.segs[i] || {}).status || 'wait',
+            (V.segs[i] || {}).status === 'error' ? `<button class="btn small" data-act="vseg:${i}">Thử lại</button>` : '')).join('') : ''}
+          ${row('🧭', 'Điều phối · ghép & kiểm tra', 'Nối mạch, bỏ trùng, chỉnh thời lượng, kiểm tra quy tắc', finalSt)}
+          ${row('🎬', 'Dựng video', 'Vẽ từng cảnh và ghi thành file trên máy của bạn', V.result ? 'done' : V.phase === 'rendering' ? 'run' : 'wait')}
+        </ul>
+        ${b && V.phase === 'segments' && V.segs.every((s) => s.status === 'done') ? '<div class="actions"><button class="btn primary" data-act="vfinal">Ghép bản cuối</button></div>' : ''}
+        ${V.segs.some((s) => s.status === 'error') ? `<p class="muted small">${esc(V.segs.filter((s) => s.status === 'error').map((s) => s.error).join(' · '))}</p>` : ''}</section>`;
+    }
+    const sb = V.storyboard;
+    if (sb) {
+      const tl = L.videoTimeline(sb.scenes);
+      html += `<div class="grid two video-grid">
+        <section class="card"><h2>Xem trước</h2><p class="sub">${sb.scenes.length} cảnh · ${Math.round(tl.total)} giây · ${esc(sb.aspect)}</p>
+          <div id="videoStage" class="video-stage ar-${sb.aspect.replace(':', 'x')}"></div>
+          <div class="video-progress"><i id="videoProg" style="width:${Math.round(V.progress * 100)}%"></i></div>
+          <div class="actions"><button class="btn" data-act="vplay" ${V.phase === 'rendering' ? 'disabled' : ''}>▶ Xem trước</button>
+            <button class="btn primary" data-act="vrecord" ${V.phase === 'rendering' ? 'disabled' : ''}>${V.phase === 'rendering' ? 'Đang dựng… giữ tab này mở' : '⬇ Dựng & tải video'}</button></div>
+          ${V.result ? `<video class="video-result" src="${V.result.url}" controls playsinline></video>
+            <div class="actions"><a class="btn primary" href="${V.result.url}" download="${esc((sb.title || 'video').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 60))}.${V.result.ext}">Tải file .${V.result.ext} (${(V.result.size / 1048576).toFixed(1)} MB)</a></div>
+            ${V.result.ext === 'webm' ? '<p class="muted small">Trình duyệt này chỉ xuất WebM. Chrome / Edge mới hoặc Safari xuất MP4 (dễ đăng LINE, Instagram hơn).</p>' : ''}` : ''}
+          <div class="actions"><button class="btn small" data-act="vscript">Tải kịch bản lồng tiếng (.txt)</button>${sb.post ? '<button class="btn small" data-act="vpost">Sao chép chú thích bài đăng</button>' : ''}</div>
+          <p class="muted small">Video không có tiếng; đọc kịch bản lồng tiếng và ghép bằng app quay video nếu cần. Ảnh bạn thêm chỉ nằm trên máy, không gửi lên máy chủ.</p>
+        </section>
+        <section class="card"><h2>Kiểm tra trước khi đăng</h2>
+          ${sb.warnings.length ? `<ul class="bullets warn">${sb.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : '<p class="muted">Không có cảnh báo.</p>'}
+          ${sb.checks.length ? `<details><summary>Điều phối đã kiểm tra (${sb.checks.length})</summary><ul class="bullets">${sb.checks.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
+          ${sb.sources.length ? `<details><summary>Nguồn các mảng đã dùng (${sb.sources.length})</summary><ul class="bullets">${sb.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a></li>`).join('')}</ul></details>` : ''}
+          ${sb.post ? `<h2 style="margin-top:14px">Chú thích bài đăng</h2><p class="pre">${esc(sb.post)}</p>` : ''}
+        </section></div>
+        <section class="card"><h2>Các cảnh</h2><p class="sub">Sửa chữ, thời lượng, hoặc thêm ảnh của bạn (cảnh có ảnh nên chọn kiểu “Ảnh”). Sửa xong bấm Xem trước.</p>
+          <div class="scenes">${tl.items.map((it, i) => { const sc = it.scene; return `<div class="scene" data-scene="${i}">
+            <div class="scene-head"><b>Cảnh ${i + 1}</b><span class="muted small">${it.start.toFixed(1)}–${it.end.toFixed(1)}s</span>
+              <select data-vf="type" aria-label="Kiểu cảnh">${opt([['title', 'Tiêu đề'], ['bullets', 'Gạch đầu dòng'], ['number', 'Con số'], ['compare', 'So sánh'], ['image', 'Ảnh'], ['cta', 'Kêu gọi']], sc.type)}</select>
+              <input data-vf="seconds" type="number" min="2" max="8" step="0.5" value="${sc.seconds}" aria-label="Số giây"></div>
+            <input data-vf="heading" value="${esc(sc.heading)}" placeholder="Tiêu đề" aria-label="Tiêu đề">
+            ${sc.type === 'number' ? `<div class="two-inputs"><input data-vf="value" value="${esc(sc.value)}" placeholder="Con số" aria-label="Con số"><input data-vf="label" value="${esc(sc.label)}" placeholder="Chú thích" aria-label="Chú thích con số"></div>` : ''}
+            ${sc.type === 'compare' ? `<div class="two-inputs"><input data-vf="left.label" value="${esc(sc.left.label)}" aria-label="Bên trái: nhãn"><input data-vf="left.value" value="${esc(sc.left.value)}" aria-label="Bên trái: giá trị"><input data-vf="right.label" value="${esc(sc.right.label)}" aria-label="Bên phải: nhãn"><input data-vf="right.value" value="${esc(sc.right.value)}" aria-label="Bên phải: giá trị"></div>` : ''}
+            <textarea data-vf="lines" rows="2" placeholder="Mỗi dòng một ý" aria-label="Các dòng">${esc(sc.lines.join('\n'))}</textarea>
+            <input data-vf="caption" value="${esc(sc.caption)}" placeholder="Phụ đề" aria-label="Phụ đề">
+            <label class="scene-photo">${V.images[i] ? '✓ Đã có ảnh · đổi ảnh' : '📷 Thêm ảnh'}${sc.imageHint ? ` <small>(gợi ý: ${esc(sc.imageHint)})</small>` : ''}<input type="file" accept="image/*" data-vphoto="${i}" hidden></label>
+          </div>`; }).join('')}</div></section>`;
+    }
+    return html;
+  };
+
   PAGES.settings = function () {
     const m = meta();
     return `
@@ -729,6 +871,14 @@
   /* ---------- actions ---------- */
   const remove = (kind, id, msg) => { const s = L.clone(S); s[kind] = s[kind].filter((x) => x.id !== id); closeModal(); persist(s, msg); };
   const ACT = {
+    vstart: () => videoStart(),
+    vseg: (i) => videoRunSeg(Number(i)).then(() => { if (V.segs.every((x) => x.status === 'done')) return videoFinal(); }),
+    vfinal: () => videoFinal(),
+    vmodel: (id) => { V.modelIds = V.modelIds.includes(id) ? V.modelIds.filter((x) => x !== id) : V.modelIds.concat(id); render(); },
+    vplay: () => videoPlay(false),
+    vrecord: () => videoPlay(true),
+    vscript: () => download(`kich-ban-${today()}.txt`, videoScript(), 'text/plain;charset=utf-8'),
+    vpost: () => copy(V.storyboard.post),
     retry: () => loadFromServer(),
     'dev-google': () => startLogin('dev-id-token-for-local-testing-only'),
     resend: () => startLogin(LOGIN.idToken),
@@ -850,6 +1000,15 @@
   document.addEventListener('input', (e) => {
     const t = e.target;
     if (t.id === 'chatInput') { UI.chatDraft = t.value; return; }
+    if (t.id === 'vRequest') { V.request = t.value; return; }
+    if (t.dataset && t.dataset.vf && V.storyboard) {
+      const sc = V.storyboard.scenes[Number(t.closest('[data-scene]').dataset.scene)], k = t.dataset.vf;
+      if (k === 'lines') sc.lines = t.value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 4);
+      else if (k === 'seconds') sc.seconds = Math.max(2, Math.min(8, Number(t.value) || 4));
+      else if (k.includes('.')) { const [a, b] = k.split('.'); sc[a][b] = t.value.slice(0, 40); }
+      else if (k !== 'type') sc[k] = t.value.slice(0, k === 'caption' ? 140 : 80);
+      videoStill(); return;
+    }
     if (t.id === 'search') {
       UI.search = t.value;
       const pos = t.selectionStart; render(); const s = $('#search'); s.focus(); s.setSelectionRange(pos, pos);
@@ -857,6 +1016,20 @@
   });
   document.addEventListener('change', (e) => {
     const t = e.target;
+    if (t.id === 'vAspect') { V.aspect = t.value; return; }
+    if (t.id === 'vSeconds') { V.seconds = Number(t.value); return; }
+    if (t.id === 'vLang') { V.lang = t.value; return; }
+    if (t.id === 'vPalette') { V.palette = t.value; videoStill(); return; }
+    if (t.dataset && t.dataset.vf === 'type' && V.storyboard) { V.storyboard.scenes[Number(t.closest('[data-scene]').dataset.scene)].type = t.value; render(); videoStill(); return; }
+    if (t.dataset && t.dataset.vphoto != null && t.files && t.files[0]) {
+      const i = Number(t.dataset.vphoto), f = t.files[0]; t.value = '';
+      if (!/^image\//.test(f.type)) return toast('Hãy chọn một ảnh');
+      const img = new Image();
+      img.onload = () => { if (V.images[i]) URL.revokeObjectURL(V.images[i].src); V.images[i] = img; V.storyboard.scenes[i].type = 'image'; render(); videoStill(); };
+      img.onerror = () => toast('Không mở được ảnh này');
+      img.src = URL.createObjectURL(f);
+      return;
+    }
     if (t.id === 'msgCustomer') { UI.msgCustomer = t.value; UI.msgDeal = ''; render(); }
     else if (t.id === 'msgDeal') { UI.msgDeal = t.value; render(); }
     else if (t.id === 'msgTplSel') { UI.msgTpl = t.value; render(); }
@@ -902,6 +1075,8 @@
     $('#main').innerHTML = `<div class="topline"><span id="sync"></span></div>` + (PAGES[UI.tab] || PAGES.today)();
     renderSync();
     if (UI.tab === 'chat') chatScroll();
+    const stage = $('#videoStage');
+    if (stage) { stage.appendChild(VCANVAS); if (!VCANVAS.width || VCANVAS.width === 300) videoStill(); }
   }
   if (session()) loadFromServer(); else showLogin();
 })();

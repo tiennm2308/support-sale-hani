@@ -299,8 +299,69 @@
     return out.slice(0, maxChars);
   }
 
+  /* ---- video studio helpers (pure; the canvas renderer lives in video.js) ---- */
+  const VIDEO_SIZES = { '9:16': [1080, 1920], '16:9': [1920, 1080], '1:1': [1080, 1080] };
+  function videoSize(aspect) { const s = VIDEO_SIZES[aspect] || VIDEO_SIZES['9:16']; return { width: s[0], height: s[1] }; }
+  /** Scenes → start/end seconds; each scene 2–8 s; returns {items, total}. */
+  function videoTimeline(scenes) {
+    let t = 0;
+    const items = (Array.isArray(scenes) ? scenes : []).map((sc) => {
+      const d = Math.max(2, Math.min(8, Number(sc && sc.seconds) || 4));
+      const it = { scene: sc, start: t, end: t + d };
+      t += d;
+      return it;
+    });
+    return { items, total: t };
+  }
+  /** Scene at time t (seconds) with its local progress 0..1. */
+  function videoSceneAt(timeline, t) {
+    const items = timeline.items;
+    if (!items.length) return null;
+    const it = items.find((x) => t >= x.start && t < x.end) || items[items.length - 1];
+    return { index: items.indexOf(it), item: it, local: Math.max(0, Math.min(1, (t - it.start) / (it.end - it.start))), elapsed: Math.max(0, t - it.start) };
+  }
+  /** Wraps text to lines no wider than maxWidth using measure(text) → px. Words break on spaces; CJK breaks per character;
+   *  Japanese closing punctuation never starts a line. At most maxLines lines (last one ends with …). */
+  function wrapText(text, measure, maxWidth, maxLines = 4) {
+    const tokens = String(text || '').match(/[\u3000-\u9fff\uff00-\uffef]|[^\s\u3000-\u9fff\uff00-\uffef]+|\s+/g) || [];
+    const lines = [];
+    let cur = '';
+    for (const tok of tokens) {
+      if (/^\s+$/.test(tok)) { if (cur) cur += ' '; continue; }
+      const next = cur + tok;
+      if (!cur || measure(next.trimEnd()) <= maxWidth || /^[、。，．！？）」』ー…・]$/.test(tok)) { cur = next; continue; }
+      lines.push(cur.trimEnd());
+      cur = tok;
+    }
+    if (cur.trim()) lines.push(cur.trimEnd());
+    // Japanese: no orphan of 1–2 characters on the last line; move characters down from the line above.
+    const n = lines.length;
+    if (n >= 2 && [...lines[n - 1]].length <= 2 && !/\s/.test(lines[n - 1] + lines[n - 2])) {
+      let prev = [...lines[n - 2]], last = lines[n - 1];
+      while (prev.length - 1 > [...last].length && measure(prev[prev.length - 1] + last) <= maxWidth && !/^[、。，．！？）」』ー…・]$/.test(prev[prev.length - 1])) last = prev.pop() + last;
+      lines[n - 2] = prev.join(''); lines[n - 1] = last;
+    }
+    if (lines.length > maxLines) { const kept = lines.slice(0, maxLines); kept[maxLines - 1] = kept[maxLines - 1].replace(/.$/, '') + '…'; return kept; }
+    return lines;
+  }
+  /** Best recordable type: MP4 (H.264) when the browser can, else WebM. isSupported = MediaRecorder.isTypeSupported. */
+  function videoMime(isSupported) {
+    const list = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    const type = list.find((m) => { try { return isSupported(m); } catch (e) { return false; } }) || '';
+    return { type, ext: /mp4/.test(type) ? 'mp4' : 'webm' };
+  }
+  /** Context sent to the video agents: the chosen car models only (no customer data). */
+  function videoContext(state, modelIds) {
+    const m = (v) => formatMoney(v, state.settings.currency);
+    const pick = state.models.filter((x) => (modelIds || []).includes(x.id));
+    return [`Tư vấn viên: ${str(state.settings.displayName, 60) || '(chưa đặt tên)'}`]
+      .concat(pick.map((x) => `Mẫu xe: ${str(x.name, 120)} ${str(x.trim, 80)} | giá tham khảo ${x.price ? m(x.price) : '-'} | nguồn ${str(x.source, 200) || '-'} | kiểm tra ${x.checkedAt || '-'} | ${str(x.note, 200)}`))
+      .join('\n');
+  }
+
   const api = { STAGES, STAGE_LABEL, OPEN, CHANNELS, PAYMENTS, CURRENCIES, FORMAT_VERSION, formatMoney, jaDate, emptyState, defaultTemplates, nextId,
     nextDealCode, cleanModel, cleanCustomer, cleanDeal, setDealStage, customerStats, addDays, dashboard, fillTemplate, templateContext,
-    migrateV1, parseBackup, backupJson, dealsCsv, sampleState, clone, chatContext, brief };
+    migrateV1, parseBackup, backupJson, dealsCsv, sampleState, clone, chatContext, brief,
+    videoSize, videoTimeline, videoSceneAt, wrapText, videoMime, videoContext };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SSH = api;
 })(typeof window !== 'undefined' ? window : globalThis);

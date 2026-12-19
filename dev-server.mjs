@@ -17,12 +17,35 @@ function fakeMemory(last, sys) {
   if (/phỏng vấn/i.test(last)) return '\n<<<NHỚ\n# sells: Sample Model A (dev)\n# goalUnits: 4\n>>>';
   return '';
 }
+// Fake video agents: coordinator plan, one segment, final merge (JSON like the real prompts ask for).
+function fakeVideo(sys, last) {
+  if (/ĐIỀU PHỐI SẢN XUẤT, đang duyệt bản cuối/.test(sys)) {
+    const parts = JSON.parse(last.match(/CÁC MẢNG ĐÃ LÀM \(JSON\):\n(.*)\n/)[1]);
+    const scenes = parts.flatMap((p) => p.scenes);
+    scenes.push({type: 'cta', heading: '試乗のご予約はこちら', lines: ['LINEでお気軽に', 'Sample Showroom'], caption: 'お気軽にご連絡ください', narration: 'ご予約お待ちしております。', seconds: 4});
+    return JSON.stringify({title: 'Sample video (giả)', scenes, checks: ['Đã bỏ trùng lặp (giả)', 'Tổng thời lượng ≈ yêu cầu (giả)'],
+      warnings: ['Số trợ cấp là ví dụ giả: kiểm tra nguồn chính thức trước khi đăng'], post: '電気のある暮らし、はじめませんか？ #EV #試乗 (giả)'});
+  }
+  if (/ĐIỀU PHỐI SẢN XUẤT/.test(sys)) return JSON.stringify({title: 'Sample video (giả)', goal: 'Mời đặt lái thử (giả)', audience: 'Gia đình (giả)', tone: 'Ấm áp',
+    segments: [{role: 'Mở đầu thu hút', task: 'Câu hỏi gây chú ý', seconds: 6, scenes: 1}, {role: 'Lợi ích chính', task: '3 lợi ích', seconds: 8, scenes: 1},
+      {role: 'Chi phí & trợ cấp', task: 'So sánh và con số', seconds: 10, scenes: 2}]});
+  const role = (sys.match(/MẢNG "([^"]+)"/) || [])[1] || '';
+  const scenes = {
+    'Mở đầu thu hút': [{type: 'title', heading: 'ガソリン代、高くないですか？', lines: ['家族のクルマ選び'], caption: '毎月の燃料費を見直しませんか', narration: '毎月のガソリン代、気になりませんか。', seconds: 5}],
+    'Lợi ích chính': [{type: 'bullets', heading: 'EVの3つのメリット', lines: ['自宅で充電', '静かで快適', '先進の安全機能'], caption: '毎日がもっと快適に', seconds: 6}],
+    'Chi phí & trợ cấp': [{type: 'compare', heading: '月々の燃料費（目安）', left: {label: 'ガソリン車', value: '¥15,000'}, right: {label: 'EV（自宅充電）', value: '¥5,000'}, caption: 'サンプルの数値です', seconds: 5},
+      {type: 'number', heading: '補助金（目安）', value: '¥650,000', label: '国＋都の合計・サンプル', caption: '条件・期限は要確認', seconds: 5}],
+  }[role] || [{type: 'bullets', heading: role, lines: ['Sample'], seconds: 4}];
+  return JSON.stringify({scenes, facts: ['Số liệu giả của dev server']});
+}
 const PORT = Number(process.env.PORT || 8790);
 const DEV_TOKEN = 'dev-id-token-for-local-testing-only';
 // Fake Gemini: echoes what it received. No real AI API is ever called from the dev server.
 const fakeGemini = ({url, body}) => {
   const last = body.contents.at(-1).parts[0].text;
   const sys = body.systemInstruction.parts[0].text;
+  if (/SẢN XUẤT|trong đội sản xuất video/.test(sys)) return {status: 200, body: {candidates: [{finishReason: 'STOP', content: {parts: [{text: fakeVideo(sys, last)}]},
+    groundingMetadata: body.tools ? {groundingChunks: [{web: {uri: 'https://example.com/sample-source', title: 'Sample source (giả)'}}]} : {}}]}};
   const products = (sys.match(/^- .*$/gm) || []).length;
   const web = !!body.tools;
   const t = body.generationConfig.thinkingConfig;

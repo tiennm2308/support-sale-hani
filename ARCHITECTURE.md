@@ -89,3 +89,19 @@ flowchart LR
 - `npm test`: unit test logic và backend. CI chạy test trước khi deploy.
 - Push lên `main` → GitHub Actions ghi `web/config.js` từ biến `API_URL`, `GOOGLE_CLIENT_ID` → deploy Pages.
 - Backend Apps Script do chủ deploy (xem README). AI không chạy `clasp push/deploy`.
+
+## Tạo video (`gas/Video.gs`, `web/video.js`)
+
+- `videoPlan` (điều phối): yêu cầu + khổ + độ dài + ngôn ngữ + mẫu xe đã chọn (`videoContext`, không có dữ liệu khách) + HỒ SƠ
+  → `brief` với 3–6 mảng (vai trò, việc, số giây, số cảnh). Đếm 1 video vào `VIDEO_DAILY_LIMIT` (mặc định 10/ngày).
+  Job lưu ở Script Properties `SSH_VID_<id>` (chủ = hash email, hết hạn 6 giờ, dọn khi tạo job mới).
+- `videoSegment` (mỗi mảng một trợ lý): trang gọi các mảng **song song**, mỗi lệnh là một lần chạy Apps Script riêng; trợ lý
+  chỉ làm việc của mảng mình, được tìm web (nguồn lấy từ grounding). Mỗi mảng chạy tối đa 3 lần. Kết quả `SSH_VID_<id>_s<i>`.
+- `videoFinal` (điều phối): đọc mọi mảng, ghép, bỏ trùng, chỉnh thời lượng, cảnh cuối là kêu gọi, kiểm tra quy tắc
+  (không hứa ngoài chính sách, số trợ cấp là ước tính, không thông tin khách) → storyboard + `checks` + `warnings` + `post`.
+  Xoá dữ liệu job sau khi xong. Mọi cảnh được làm sạch phía máy chủ (kiểu cảnh trong danh sách cho phép, 2–8 giây, độ dài chữ).
+- Chỉ dùng nhà cung cấp miễn phí (Gemini, rồi Groq); không bao giờ dùng OpenAI cho video.
+- Trình duyệt: `SSHVideo.play` vẽ từng khung lên canvas (1080×1920, 1920×1080 hoặc 1080×1080) và ghi bằng
+  `MediaRecorder` (`canvas.captureStream(30)`), MP4 H.264 nếu trình duyệt hỗ trợ, nếu không thì WebM. Ảnh người dùng thêm
+  chỉ là blob URL trên máy. Video không có tiếng; kịch bản lồng tiếng tải về dạng .txt. CSP thêm `blob:` cho `img-src`
+  và `media-src`. Canvas được giữ ngoài `render()` và gắn lại sau mỗi lần vẽ trang để việc ghi không bị ngắt.
