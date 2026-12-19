@@ -5,6 +5,18 @@ import {readFile} from 'node:fs/promises';
 import {extname, join, normalize} from 'node:path';
 import {loadBackend} from './tests/gas-support.mjs';
 
+// Fake <<<NHỚ blocks so the memory UI can be tried without a real model.
+function fakeMemory(last, sys) {
+  if (!/BỘ NHỚ DÀI HẠN/.test(sys)) return '';
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  if (/^nhớ giúp/i.test(last)) {
+    const fact = last.replace(/^nhớ giúp( mình)?:\s*/i, '');
+    return `\n<<<NHỚ\n+ ${/gọi|hẹn|nhắc|giao|nhập/i.test(fact) ? 'viec!' + day(0) : 'khac'}: ${fact}\n>>>`;
+  }
+  if (/khách nhắn/i.test(last)) return '\n<<<NHỚ\n? khach@Sample Khách: Khách hỏi còn hàng và giá.\n>>>';
+  if (/phỏng vấn/i.test(last)) return '\n<<<NHỚ\n# sells: Sample Model A (dev)\n# goalUnits: 4\n>>>';
+  return '';
+}
 const PORT = Number(process.env.PORT || 8790);
 const DEV_TOKEN = 'dev-id-token-for-local-testing-only';
 // Fake Gemini: echoes what it received. No real AI API is ever called from the dev server.
@@ -16,7 +28,7 @@ const fakeGemini = ({url, body}) => {
   const t = body.generationConfig.thinkingConfig;
   return {status: 200, body: {candidates: [{finishReason: 'STOP', content: {parts: [{text:
     `[Trả lời giả từ dev server · ${url.match(/models\/([^:]+)/)[1]}]\nBạn hỏi: “${last.slice(0, 200)}”\nthinking (mức suy nghĩ): ${t.thinkingLevel ?? t.thinkingBudget} · Google Search (tìm web): ${web ? 'có' : 'không'} · nhớ ${body.contents.length - 1} tin trước [Thống kê tháng]\nDữ liệu shop gửi kèm: ${products} dòng. Bộ nhớ: ${/BỘ NHỚ DÀI HẠN/.test(sys) ? (sys.match(/^- m\d+ /gm) || []).length + ' mục' : 'tắt'}.` +
-    (/^nhớ giúp/i.test(last) && /BỘ NHỚ DÀI HẠN/.test(sys) ? `\n<<<NHỚ\n+ ${last.replace(/^nhớ giúp( mình)?:\s*/i, '')}\n>>>` : '')}]},
+    fakeMemory(last, sys)}]},
     groundingMetadata: web ? {groundingChunks: [{web: {uri: 'https://example.com/sample-source', title: 'Sample source (giả)'}}]} : {}}]}};
 };
 const b = loadBackend({allowedEmail: 'hani@example.com, owner@example.com', clientId: 'dev-client', llm: fakeGemini});

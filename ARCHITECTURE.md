@@ -27,11 +27,11 @@ flowchart LR
 
 ## Dữ liệu
 
-- Toàn bộ dữ liệu shop là một file JSON trong Drive của chủ (scope `drive.file`: app chỉ thấy file nó tạo).
+- Toàn bộ dữ liệu bán hàng (format 2: `models`, `customers`, `deals`, `templates`; format 1 dạng shop cũ được trang tự chuyển đổi) là một file JSON trong Drive của chủ (scope `drive.file`: app chỉ thấy file nó tạo).
   Lần lưu đầu tiên mỗi ngày giữ lại bản cũ thành `support-sale-hani-backup-YYYY-MM-DD.json` (14 bản).
 - Lưu có kiểm tra phiên bản (`baseVersion`): hai thiết bị sửa cùng lúc sẽ báo xung đột, không ghi đè ngầm.
-- Trình duyệt chỉ giữ token phiên và ngày sao lưu gần nhất trong `localStorage`; dữ liệu shop chỉ nằm trong bộ nhớ.
-- Tiền: số nguyên, đơn vị VND hoặc JPY (cài đặt của shop).
+- Trình duyệt chỉ giữ token phiên và ngày sao lưu gần nhất trong `localStorage`; dữ liệu bán hàng chỉ nằm trong bộ nhớ.
+- Tiền: số nguyên, đơn vị VND hoặc JPY (cài đặt).
 
 ## Ranh giới bảo mật
 
@@ -49,22 +49,32 @@ flowchart LR
 ## Trợ lý AI (chatbot)
 
 - Trang mặc định sau khi đăng nhập. Trình duyệt gửi `op: chat` gồm câu hỏi mới, tốc độ (`mode`) và
-  `chatContext(S)` (logic.js): tên shop, sản phẩm (giá, giá vốn, số còn bán được), 40 đơn gần nhất, khách
-  (tên, kênh, nhãn, số đơn) và mẫu tin nhắn; tối đa 24.000 ký tự. **Không gửi** số điện thoại, địa chỉ, nick mạng xã hội
-  hay ghi chú của khách.
+  `chatContext(S)` (logic.js): tên ký, thống kê tháng (giao / đặt / lái thử / khách mới), mẫu xe & giá tham khảo (có nguồn,
+  ngày kiểm tra), 60 cơ hội gần nhất (giai đoạn, mẫu xe, ngày, giá, thanh toán), khách (tên, nguồn, nhãn, tình trạng) và
+  mẫu tin nhắn; tối đa 24.000 ký tự. **Không gửi** số điện thoại, email / LINE, ghi chú của khách hay ghi chú cơ hội.
 - **Vai trò**: "Hani Assistant" = thư ký ảo + Sales Supervisor + Sales Consultant (hướng dẫn hệ thống trong `Code.gs`).
-- **Bộ nhớ chỉ cho tài khoản của chủ shop**: `MEMORY_EMAILS` (mặc định là email **đầu tiên** trong `ALLOWED_EMAILS`).
-  Tài khoản đó có lịch sử chat (1000 tin) và **bộ nhớ dài hạn** (300 mục) trong một file Drive riêng
-  (`support-sale-hani-chat-<hash>.json`), tách khỏi file dữ liệu shop. Mỗi câu trả lời, mô hình có thể thêm khối
-  `<<<NHỚ` với dòng `+ điều cần nhớ` / `- id cần bỏ`; server tách khối này ra, lưu, và đưa toàn bộ bộ nhớ (mới nhất
-  trước, tối đa 30.000 ký tự) vào mọi câu hỏi sau. Người dùng xem/xoá từng mục ở nút "📌 Bộ nhớ".
-  Tài khoản khác vẫn chat được nhưng **server không đọc, không ghi gì**: trang tự gửi vài lượt gần nhất để giữ mạch
-  hội thoại, tải lại trang là mất. Không có gì bị xoá tự động (đặt sai `MEMORY_EMAILS` không làm mất bộ nhớ).
+- **Bộ nhớ chỉ cho tài khoản chính (Hani)**: `MEMORY_EMAILS` (mặc định là email **đầu tiên** trong `ALLOWED_EMAILS`).
+  File Drive riêng `support-sale-hani-chat-<hash>.json` (format 3, tách khỏi dữ liệu bán hàng) chứa:
+  - `messages`: lịch sử chat (1000 tin; 19 lượt gần nhất làm ngữ cảnh);
+  - `profile`: **hồ sơ công việc** (chức danh, ngày bắt đầu, mẫu xe phụ trách, khách thường gặp, ngôn ngữ với khách,
+    quy trình bán, KPI, mục tiêu số xe giao / tháng, giao xe, bảo hành, vay / thuê / trợ cấp, giọng văn, điều cấm nói, điều đang cần học), luôn gửi kèm mọi câu hỏi; người dùng tự điền hoặc để trợ lý phỏng vấn;
+  - `memory`: mục nhớ `{id, type (khach/viec/muctieu/sothich/quytac/khac), customer, due, status (active/pending/done)}`;
+  - `styles`: tối đa 30 **mẫu tin đã duyệt** (👍 hoặc "Sửa thành…"), 8 mẫu mới nhất gửi kèm để trợ lý học giọng văn.
+  Mô hình sửa bộ nhớ bằng khối `<<<NHỚ` ở cuối câu trả lời: `+` thêm, `?` **đề xuất** (điều lấy từ tin nhắn khách dán
+  vào; chỉ có hiệu lực khi người dùng bấm Lưu), `~` sửa, `✓` xong, `-` bỏ, `#` cập nhật hồ sơ. Server tách khối ra,
+  kiểm tra (loại, ngày, trường hồ sơ hợp lệ) rồi lưu. Mục chờ duyệt, mục đã xong quá 30 ngày và việc quá hạn 30 ngày
+  không gửi cho mô hình nữa (vẫn nằm trong file). Mỗi câu "📌 Đã ghi nhớ" có Sửa / Hoàn tác.
+  **Sao lưu**: lần lưu đầu mỗi ngày giữ bản cũ thành `…-backup-YYYY-MM-DD.json`, giữ 14 bản (giống dữ liệu bán hàng).
+  **Bản tin "Hôm nay"** trên trang chat (`L.brief`): việc đến hạn / quá hạn, 3 ngày tới, khách cần chăm sóc, đơn còn nợ,
+  hàng sắp hết, tiến độ mục tiêu tháng. **Email nhắc việc** `dailyReminder()` khi chủ script thêm trigger hằng ngày;
+  không có gì cần nhắc thì không gửi.
+  Tài khoản khác vẫn chat được nhưng **server không đọc, không ghi gì** (mọi thao tác bộ nhớ trả `remember:false`):
+  trang tự gửi vài lượt gần nhất để giữ mạch, tải lại là mất. Không có gì bị xoá tự động.
   File nằm trong Drive của chủ script (người deploy), nên về kỹ thuật chủ script mở được trong Drive.
-- **Tốc độ**: Instant (suy nghĩ tối thiểu, không tìm web, chỉ dữ liệu shop), Normal (suy nghĩ ít, có tìm web),
+- **Tốc độ**: Instant (suy nghĩ tối thiểu, không tìm web, chỉ dữ liệu của người dùng), Normal (suy nghĩ ít, có tìm web),
   Deep thinking (suy nghĩ nhiều, có tìm web, trả lời dài hơn). Lựa chọn lưu trong `localStorage`.
-- **Có nguồn**: hướng dẫn bắt buộc ghi nguồn dữ liệu shop dạng `[Sản phẩm: …]`, `[Đơn: …]`, `[Khách: …]`;
-  kiến thức ngoài shop phải từ tìm kiếm web, link nguồn (`url_citation`) hiện dưới câu trả lời (chỉ http/https).
+- **Có nguồn**: hướng dẫn bắt buộc ghi nguồn dữ liệu bán hàng dạng `[Mẫu xe: …]`, `[Cơ hội: …]`, `[Khách: …]`;
+  giá, trợ cấp, thông số ngoài dữ liệu phải từ nguồn chính thức qua tìm kiếm web, link nguồn (`url_citation`) hiện dưới câu trả lời (chỉ http/https).
   Thuật ngữ chuyên môn giữ nguyên, kèm giải nghĩa tiếng Việt trong ngoặc.
 - **Mô hình** (thử lần lượt, cái nào có key): Gemini (Google AI Studio free tier; `gemini-3.5-flash` rồi
   `gemini-2.5-flash`; Google Search grounding → `groundingChunks` thành nguồn; thinking theo tốc độ) → Groq
