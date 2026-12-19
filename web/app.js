@@ -255,11 +255,11 @@
 
   /* ---------- chatbot ---------- */
   const CHAT_SUGGEST = [
-    'Hôm nay mình cần làm gì? (việc đã hẹn, đơn, khách cần chăm sóc)',
-    'Đánh giá doanh số tháng này và đặt KPI cho tuần tới',
-    'Khách nhắn: "Shop ơi còn hàng không, giá bao nhiêu vậy?" Trả lời giúp mình',
-    'Soạn kịch bản chốt đơn cho khách còn phân vân vì giá',
-    'Gợi ý combo / upsell từ hàng đang bán mà vẫn có lãi',
+    'Hôm nay mình cần làm gì? (lịch hẹn, khách cần gọi lại, việc đến hạn)',
+    'Mình mới vào nghề: hướng dẫn mình chuẩn bị cho buổi tư vấn / lái thử tiếp theo',
+    'Đóng vai một khách hàng khó tính để mình luyện tư vấn',
+    'Soạn tin cảm ơn khách sau buổi lái thử (tiếng Nhật kính ngữ, kèm dịch)',
+    'Khách nói "để tôi suy nghĩ thêm". Mình nên trả lời và theo dõi thế nào?',
     'Nhớ giúp mình: ',
   ];
   async function loadChatHistory() {
@@ -351,7 +351,7 @@
   }
   function profileModal() {
     const fields = UI.profileFields.length ? UI.profileFields : [];
-    openModal('Hồ sơ shop', `<p class="sub">Trợ lý luôn dùng hồ sơ này khi trả lời: chính sách, giọng văn, mục tiêu. Bỏ trống mục chưa có. Có thể nhờ trợ lý phỏng vấn để điền giúp.</p>
+    openModal('Hồ sơ', `<p class="sub">Trợ lý luôn dùng hồ sơ này khi trả lời: chính sách, giọng văn, mục tiêu. Bỏ trống mục chưa có. Có thể nhờ trợ lý phỏng vấn để điền giúp.</p>
       <div class="fields">${fields.map((f) => field(f.label, f.key === 'goalRevenue'
         ? input('pf_' + f.key, UI.profile[f.key] || '', 'type="number" min="0" inputmode="numeric"')
         : `<textarea name="pf_${f.key}" maxlength="${f.max}" rows="2">${esc(UI.profile[f.key] || '')}</textarea>`, f.key !== 'goalRevenue' && f.key !== 'hours' && f.key !== 'channels')).join('')}</div>`,
@@ -389,9 +389,11 @@
       <small class="muted">${b.goalPct >= b.expectedPct ? 'Đang đúng tiến độ' : `Chậm hơn tiến độ (cần khoảng ${b.expectedPct}% vào hôm nay)`}</small></div>` : '';
     const empty = !rows.length && !facts.length && !goal;
     const noProfile = !Object.keys(UI.profile).length;
+    const days = UI.profile.startDate ? Math.floor((Date.parse(today()) - Date.parse(UI.profile.startDate)) / 86400000) : null;
+    const tenure = days != null && days >= 0 ? `<p class="muted small">${esc(UI.profile.role || 'Bắt đầu làm')} · ngày thứ ${days + 1}${days < 180 ? ' · <button class="btn small ghost" data-act="learn-today">📚 Bài học hôm nay</button>' : ''}</p>` : '';
     return `<section class="card brief"><div class="brief-head"><h2>☀️ Hôm nay</h2>
-      <div><button class="btn small ghost" data-act="profile">🗂 Hồ sơ shop</button><button class="btn small" data-act="brief-ask">Lên kế hoạch hôm nay</button></div></div>
-      ${noProfile ? `<div class="notice small">Chưa có hồ sơ shop. Trợ lý sẽ tư vấn sát hơn khi biết shop bán gì, chính sách ship/đổi trả và mục tiêu. <button class="btn small" data-act="profile-interview">Phỏng vấn 2 phút</button> <button class="btn small ghost" data-act="profile">Tự điền</button></div>` : ''}
+      <div><button class="btn small ghost" data-act="profile">🗂 Hồ sơ</button><button class="btn small" data-act="brief-ask">Lên kế hoạch hôm nay</button></div></div>
+      ${tenure}${noProfile ? `<div class="notice small">Chưa có hồ sơ. Trợ lý sẽ hỗ trợ sát hơn khi biết chức danh, công ty, sản phẩm, ngày bắt đầu làm và mục tiêu. <button class="btn small" data-act="profile-interview">Phỏng vấn 2 phút</button> <button class="btn small ghost" data-act="profile">Tự điền</button></div>` : ''}
       ${rows.length ? `<ul class="brief-list">${rows.join('')}</ul>` : ''}
       ${facts.length ? `<div class="chips">${facts.join('')}</div>` : ''}${goal}
       ${empty ? '<p class="muted small">Không có việc đến hạn. Nhắn “Nhớ giúp: gọi chị A thứ 6” để trợ lý nhắc.</p>' : ''}</section>`;
@@ -420,18 +422,18 @@
       <div class="bubble ${m.role}${m.error ? ' error' : ''}">
         <div class="bubble-text">${esc(m.text)}</div>
         ${m.role === 'assistant' && !m.error ? sourcesHtml(m.sources) + `<div class="bubble-foot">${m.mode ? `<small>${esc([MODE_LABEL[m.mode] || m.mode, m.provider].filter(Boolean).join(' · '))}</small>` : ''}<button class="btn small ghost" data-act="chat-copy:${i}">Sao chép</button>${UI.remember ? `<button class="btn small ghost" data-act="chat-like:${i}" title="Lưu làm mẫu giọng văn" aria-label="Lưu làm mẫu giọng văn" ${m.liked ? 'disabled' : ''}>${m.liked ? '👍 Đã lưu' : '👍'}</button><button class="btn small ghost" data-act="chat-style:${i}">Sửa thành…</button>` : ''}</div>` : ''}
-        ${rememberedHtml(m)}${proposedHtml(m)}${m.profileUpdated && m.profileUpdated.length ? `<div class="remembered">🗂 Đã cập nhật hồ sơ shop: ${m.profileUpdated.map((k) => esc((UI.profileFields.find((f) => f.key === k) || { label: k }).label)).join(', ')} <button class="btn small ghost" data-act="profile">Xem</button></div>` : ''}
+        ${rememberedHtml(m)}${proposedHtml(m)}${m.profileUpdated && m.profileUpdated.length ? `<div class="remembered">🗂 Đã cập nhật hồ sơ: ${m.profileUpdated.map((k) => esc((UI.profileFields.find((f) => f.key === k) || { label: k }).label)).join(', ')} <button class="btn small ghost" data-act="profile">Xem</button></div>` : ''}
         ${m.unsent ? '<small class="red">Chưa gửi được</small>' : ''}
       </div>`).join('');
-    const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là Hani Assistant: thư ký ảo, Sales Supervisor (giám sát bán hàng) và Sales Consultant (tư vấn bán hàng) của ${esc(S.settings.shopName)}.</b>
+    const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là Hani Assistant: thư ký ảo, Sales Supervisor (giám sát bán hàng) và Sales Consultant (tư vấn bán hàng), kèm cặp bạn trong công việc bán hàng.</b>
       <p>${UI.remember ? 'Mình ghi nhớ những gì bạn kể (khách quen, lịch hẹn, mục tiêu, việc cần làm…) để nhắc và tư vấn về sau; xem hoặc xoá ở nút “Bộ nhớ”.' : 'Tài khoản này chỉ được hỏi đáp, mình không lưu và không ghi nhớ gì.'}
       Mình đọc sản phẩm, giá, tồn kho, đơn và mẫu tin nhắn của shop (không gửi số điện thoại hay địa chỉ khách); câu trả lời luôn ghi nguồn.</p>
       <div class="chips">${CHAT_SUGGEST.map((q, i) => `<button class="chip" data-act="chat-suggest:${i}">${esc(q)}</button>`).join('')}</div></div>`;
     return `
-      <div class="page-head"><div><h1>Trợ lý AI</h1><p>Thư ký ảo · Sales Supervisor · Sales Consultant</p></div>
+      <div class="page-head"><div><h1>Trợ lý AI</h1><p>Thư ký ảo · Mentor · Sales Supervisor · Sales Consultant</p></div>
         <div class="actions">${UI.chatUsage ? `<span class="muted small">${esc(UI.chatUsage)}</span>` : ''}${UI.remember ? `<button class="btn" data-act="memory">📌 Bộ nhớ (${UI.memory.filter((m) => m.status !== 'done').length})</button>` : ''}${UI.chat.length ? `<button class="btn ghost" data-act="chat-clear">${UI.remember ? 'Xoá lịch sử chat' : 'Cuộc trò chuyện mới'}</button>` : ''}</div></div>
       ${briefHtml()}
-      ${UI.chatLoaded && !UI.remember ? '<div class="notice">Tài khoản này không được lưu: trợ lý không ghi nhớ, cuộc trò chuyện mất khi tải lại trang. Chỉ tài khoản của chủ shop mới có bộ nhớ.</div>' : ''}
+      ${UI.chatLoaded && !UI.remember ? '<div class="notice">Tài khoản này không được lưu: trợ lý không ghi nhớ, cuộc trò chuyện mất khi tải lại trang. Chỉ tài khoản chính mới có bộ nhớ.</div>' : ''}
       <section class="card chat">
         <div class="chat-modes" role="radiogroup" aria-label="Response speed">${MODES.map(([id, label, hint]) =>
           `<button type="button" class="chip ${UI.chatMode === id ? 'active' : ''}" role="radio" aria-checked="${UI.chatMode === id}" data-act="chat-mode:${id}" title="${esc(hint)}">${esc(label)}</button>`).join('')}
@@ -770,9 +772,10 @@
       const m = memById(id), inModal = modal.open; if (!m) return;
       if (await memApi('memoryUpdate', { id, status: m.status === 'done' ? 'active' : 'done' }, m.status === 'done' ? 'Đã mở lại' : 'Đã xong ✓')) { render(); if (inModal) memoryModal(); }
     },
-    'mem-clear': () => confirmModal('Xoá toàn bộ bộ nhớ?', 'Trợ lý sẽ quên mọi điều đã ghi nhớ (hồ sơ shop vẫn giữ). Bản sao lưu hằng ngày trong Drive vẫn còn 14 ngày.', 'Xoá hết', () => { closeModal(); ACT['mem-del']('*'); }),
+    'mem-clear': () => confirmModal('Xoá toàn bộ bộ nhớ?', 'Trợ lý sẽ quên mọi điều đã ghi nhớ (hồ sơ vẫn giữ). Bản sao lưu hằng ngày trong Drive vẫn còn 14 ngày.', 'Xoá hết', () => { closeModal(); ACT['mem-del']('*'); }),
     profile: () => profileModal(),
-    'profile-interview': () => { if (modal.open) closeModal(); UI.tab = 'chat'; sendChat('Phỏng vấn mình để lập hồ sơ shop nhé: hỏi từng câu một (shop bán gì, khách mục tiêu, kênh bán, ship, đổi trả, thanh toán, giờ làm, mục tiêu tháng, giọng văn với khách, điều không được nói) và ghi lại từng câu trả lời.'); },
+    'profile-interview': () => { if (modal.open) closeModal(); UI.tab = 'chat'; sendChat('Phỏng vấn mình để lập hồ sơ nhé: hỏi từng câu một (chức danh và công ty, ngày bắt đầu làm, sản phẩm bán, khách hàng và ngôn ngữ với khách, quy trình bán, KPI, mục tiêu tháng, giọng văn, điều không được nói, điều mình đang cần học) và ghi lại từng câu trả lời.'); },
+    'learn-today': () => sendChat('Cho mình bài học ngắn hôm nay (khoảng 5 phút) phù hợp với số ngày mình đã làm và điều mình đang cần học trong hồ sơ: 1 kiến thức sản phẩm hoặc quy trình (có nguồn chính thức), 1 mẹo giao tiếp với khách, và 2 câu hỏi kiểm tra cuối bài.'),
     'brief-ask': () => sendChat('Lên kế hoạch hôm nay cho mình: việc đến hạn trong bộ nhớ, khách cần chăm sóc, đơn còn nợ, hàng sắp hết và tiến độ mục tiêu tháng. Sắp xếp theo thứ tự ưu tiên, kèm tin nhắn mẫu nếu cần.'),
     'chat-like': async (i) => { const m = UI.chat[Number(i)]; if (m && await memApi('styleSave', { text: m.text }, 'Đã lưu làm mẫu giọng văn')) { m.liked = true; render(); } },
     'chat-style': (i) => styleModal(i),

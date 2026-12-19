@@ -1,7 +1,11 @@
 # Changelog
 
 ## 0.5.0 (2026-12-19)
-- Shop profile (Hồ sơ shop): filled by hand or by a short interview; sent with every question.
+- Profile (Hồ sơ): role & company, start date, products, customer language, sales process, KPI, goals, tone,
+  learning needs; filled by hand or by a short interview; sent with every question.
+- Assistant reworked for a new sales advisor: mentor mode for the first ~6 months (daily 5-minute lesson,
+  role-play), customer messages in the customer's language (Japanese keigo) with a Vietnamese translation,
+  product / price / subsidy facts only from official sources with citations, privacy reminders.
 - Structured memory: type, customer, due date, done; edit / add / mark done in the Bộ nhớ panel; Sửa / Hoàn tác
   under each "Đã ghi nhớ".
 - Facts taken from pasted customer messages are only proposed; the user taps Lưu to keep them.

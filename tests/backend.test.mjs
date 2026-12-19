@@ -226,6 +226,7 @@ test('memory: the assistant saves facts from a <<<NHỚ block, sees them later, 
   const sys = b.llmCalls[1].body.systemInstruction.parts[0].text;
   assert.match(sys, /BỘ NHỚ DÀI HẠN[\s\S]*m1 \[Khác\] \(\d{4}-\d{2}-\d{2}\): Chị Lan thích son màu cam/);
   assert.match(sys, /Sales Supervisor[\s\S]*Sales Consultant/);
+  assert.match(sys, /MENTOR[\s\S]*敬語/);
   assert.deepEqual(r2.memory.map((m) => m.id), ['m1'], 'm2 dropped, duplicate not re-added');
   assert.equal(r2.reply.remembered, undefined);
   assert.equal(b.call({op: 'chatHistory', token: hani}).memory.length, 1);
@@ -265,7 +266,7 @@ test('memory v2: typed items, proposals need approval, edit/done/drop, profile, 
   let sys = b.llmCalls.at(-1).body.systemInstruction.parts[0].text;
   assert.match(sys, /m1 \[Việc @Sample Lan hạn 2099-01-12\]/);
   assert.ok(!sys.includes('giảm 50%'), 'pending proposal not used');
-  assert.match(sys, /HỒ SƠ SHOP[\s\S]*Đổi trả & bảo hành \(returns\): Đổi trong 7 ngày/);
+  assert.match(sys, /HỒ SƠ \(công việc[\s\S]*Đổi trả & bảo hành \(returns\): Đổi trong 7 ngày/);
   // Approve, edit, done, manual add, style.
   assert.equal(b.call({op: 'memoryUpdate', token: hani, id: 'm2', status: 'active'}).memory[1].status, 'active');
   const e = b.call({op: 'memoryUpdate', token: hani, id: 'm1', text: 'Gọi chị Sample Lan lúc 10h', due: '2099-01-13', type: 'viec'});
@@ -280,7 +281,7 @@ test('memory v2: typed items, proposals need approval, edit/done/drop, profile, 
   const r3 = b.call({op: 'chat', token: hani, text: 'xong việc nhập hàng', mode: 'instant'});
   sys = b.llmCalls.at(-1).body.systemInstruction.parts[0].text;
   assert.match(sys, /MẪU TIN ĐÃ DUYỆT[\s\S]*Dạ em chào chị ạ/);
-  assert.match(sys, /Shop bán gì \(sells\): Mỹ phẩm Sample/);
+  assert.match(sys, /Sản phẩm \/ dịch vụ bán \(sells\): Mỹ phẩm Sample/);
   assert.ok(!/returns/.test(JSON.stringify(r3.profile)), 'profileSave replaces the whole profile');
   assert.deepEqual(r3.memory.map((m) => [m.id, m.status, m.text.slice(0, 12)]), [['m1', 'done', 'Gọi chị Samp'], ['m3', 'active', 'Ghi chú đã s'], ['m4', 'done', 'Nhập hàng th']]);
   // Other accounts: every memory op is refused without touching anything.
