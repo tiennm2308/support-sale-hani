@@ -75,102 +75,123 @@ function videoCleanup_(now) {
   var keep = idx.filter(function (x) { return now - x.created <= VIDEO_JOB_HOURS * 3600000; });
   idx.filter(function (x) { return keep.indexOf(x) < 0; }).forEach(function (x) {
     props.deleteProperty(VIDEO_KEY_PREFIX + x.id);
-    for (var i = 0; i < 6; i++) props.deleteProperty(VIDEO_KEY_PREFIX + x.id + '_s' + i);
+    for (var i = 0; i < 8; i++) props.deleteProperty(VIDEO_KEY_PREFIX + x.id + '_s' + i);
   });
   return keep;
 }
 
-/** Step 1 (coordinator): brief + segments. Counts one video against VIDEO_DAILY_LIMIT. */
-function videoPlan_(email, req, now) {
-  var request = vStr_(req.request, 1500);
-  if (!request) throw err_('BAD_REQUEST', 'Cần mô tả video muốn làm.');
-  var aspect = VIDEO_ASPECTS.indexOf(req.aspect) >= 0 ? req.aspect : '9:16';
-  var lang = VIDEO_LANGS[req.lang] ? req.lang : 'ja';
-  var seconds = vSec_(req.seconds, 10, 90, 30);
-  if (!videoProviders_().length) throw err_('CHAT_OFF', 'Chưa bật trợ lý (thêm GEMINI_API_KEY vào Script Properties).');
-  var limit = videoLimit_();
-  locked_(function () {
-    var raw = prop_(VIDEO_USAGE_KEY), u = raw ? JSON.parse(raw) : {};
-    if (u.day !== dayOf_(now)) u = { day: dayOf_(now), used: 0 };
-    if (u.used >= limit) throw err_('VIDEO_LIMIT', 'Đã tạo ' + limit + ' video hôm nay. Thử lại ngày mai.');
-    u.used += 1; setProp_(VIDEO_USAGE_KEY, JSON.stringify(u));
-  });
-  var system = 'Bạn là ĐIỀU PHỐI SẢN XUẤT video. ' + VIDEO_RULES;
-  var prompt = videoContext_(email, req, now) + '\n\nYÊU CẦU: ' + request + '\nKhổ ' + aspect + ', dài khoảng ' + seconds + ' giây, chữ trên video bằng ' + VIDEO_LANGS[lang] + '.\n' +
-    'Chia video thành 3–6 MẢNG nối tiếp, mỗi mảng một việc rõ ràng (ví dụ: mở đầu thu hút, nhu cầu / vấn đề của khách, lợi ích chính, chi phí & trợ cấp, trả lời băn khoăn, kêu gọi hành động). ' +
-    'Tổng số giây các mảng bằng độ dài video. Trả JSON: {"title": tên video, "goal": mục tiêu 1 câu, "audience": người xem, "tone": giọng điệu, ' +
-    '"segments": [{"role": tên mảng, "task": việc cụ thể mảng đó phải làm, các ý / số liệu được dùng, "seconds": số giây, "scenes": số cảnh 1–3}]}';
-  var r = videoAgent_(system, prompt, false, 3072), d = r.data;
-  var segs = (Array.isArray(d.segments) ? d.segments : []).slice(0, 6).map(function (s) {
-    s = s && typeof s === 'object' ? s : {};
-    return { role: vStr_(s.role, 60), task: vStr_(s.task, 600), seconds: vSec_(s.seconds, 3, 30, 6), scenes: Math.max(1, Math.min(3, Math.round(Number(s.scenes) || 1))) };
-  }).filter(function (s) { return s.role && s.task; });
-  if (segs.length < 2) throw err_('CHAT_BUSY', 'Điều phối chưa chia được video. Thử mô tả rõ hơn.');
-  var brief = { title: vStr_(d.title, 80) || 'Video', goal: vStr_(d.goal, 200), audience: vStr_(d.audience, 160), tone: vStr_(d.tone, 120),
-    aspect: aspect, lang: lang, seconds: seconds, request: request, segments: segs };
-  var id = 'v' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
-  locked_(function () {
-    var idx = videoCleanup_(now);
-    idx.push({ id: id, created: now });
-    setProp_(VIDEO_INDEX_KEY, JSON.stringify(idx.slice(-40)));
-    setProp_(VIDEO_KEY_PREFIX + id, JSON.stringify({ owner: sha_('vid|' + email), created: now, brief: brief, context: vStr_(req.context, 6000), runs: {} }));
-  });
-  return { jobId: id, brief: brief };
-}
+/* Each step = prep (validate, count, build the prompt; runs in the user's request) + finish (clean the model's JSON
+   and store the result; runs right away for Gemini / Groq, or when the Mac worker posts Muse's answer).
+   videoRun_ picks the engine: Muse when the owner's Mac worker is online (or engine "muse"), otherwise Gemini. */
+var VIDEO_STEPS = {};
+function videoOwner_(email) { return sha_('vid|' + email); }
 
-/** Step 2 (one agent per segment; the page runs these in parallel). Each segment may run at most 3 times. */
-function videoSegment_(email, req, now) {
-  var job = videoJob_(req.jobId, email, now), i = Number(req.index), segs = job.brief.segments;
-  if (!(i >= 0 && i < segs.length && i === Math.floor(i))) throw err_('BAD_REQUEST', 'Mảng không hợp lệ.');
-  locked_(function () {
-    var fresh = videoJob_(req.jobId, email, now);
-    fresh.runs[i] = (fresh.runs[i] || 0) + 1;
-    if (fresh.runs[i] > 3) throw err_('VIDEO_LIMIT', 'Mảng này đã chạy lại quá nhiều lần. Tạo lại video.');
-    setProp_(VIDEO_KEY_PREFIX + req.jobId, JSON.stringify(fresh));
-  });
-  var seg = segs[i], b = job.brief;
-  var system = 'Bạn là chuyên viên phụ trách MẢNG "' + seg.role + '" trong đội sản xuất video. Chỉ làm đúng việc của mảng mình; các mảng khác do người khác làm. ' + VIDEO_RULES;
-  var prompt = videoContext_(email, { context: job.context }, now) + '\n\nVIDEO: ' + b.title + ' · mục tiêu: ' + b.goal + ' · người xem: ' + b.audience + ' · giọng: ' + b.tone +
-    ' · khổ ' + b.aspect + ' · chữ bằng ' + VIDEO_LANGS[b.lang] + '.\nCÁC MẢNG: ' + segs.map(function (s, k) { return (k + 1) + '. ' + s.role + (k === i ? ' (MẢNG CỦA BẠN)' : ''); }).join(' → ') +
-    '\nVIỆC CỦA BẠN: ' + seg.task + '\nThời lượng ' + seg.seconds + ' giây, ' + seg.scenes + ' cảnh. Nếu cần số liệu thực tế (giá, trợ cấp) thì tìm nguồn chính thức; không chắc thì bỏ số.\n' +
-    'Trả JSON: {"scenes": [' + VIDEO_SCENE_SPEC + '], "facts": [điều cần người dùng kiểm tra lại, tiếng Việt]}';
-  var r = videoAgent_(system, prompt, true, 3072);
-  var scenes = videoScenes_(r.data.scenes, 3);
-  if (!scenes.length) throw err_('CHAT_BUSY', 'Mảng "' + seg.role + '" chưa ra cảnh nào. Bấm thử lại.');
-  var out = { index: i, role: seg.role, scenes: scenes,
-    facts: (Array.isArray(r.data.facts) ? r.data.facts : []).slice(0, 4).map(function (f) { return vStr_(f, 200); }).filter(Boolean),
-    sources: (r.sources || []).slice(0, 6).map(function (s) { return { title: vStr_(s.title, 120), url: safeUrl_(s.url) }; }).filter(function (s) { return s.url; }) };
-  setProp_(VIDEO_KEY_PREFIX + req.jobId + '_s' + i, JSON.stringify(out).slice(0, 8800));
-  return out;
-}
+VIDEO_STEPS.plan = {
+  prep: function (email, req, now) {
+    var request = vStr_(req.request, 1500);
+    if (!request) throw err_('BAD_REQUEST', 'Cần mô tả video muốn làm.');
+    var aspect = VIDEO_ASPECTS.indexOf(req.aspect) >= 0 ? req.aspect : '9:16';
+    var lang = VIDEO_LANGS[req.lang] ? req.lang : 'ja';
+    var seconds = vSec_(req.seconds, 10, 90, 30);
+    var limit = videoLimit_();
+    vrCount_(VIDEO_USAGE_KEY, limit, now, 'Đã tạo ' + limit + ' video hôm nay. Thử lại ngày mai.');
+    var context = vStr_(req.context, 6000);
+    return { system: 'Bạn là ĐIỀU PHỐI SẢN XUẤT video. ' + VIDEO_RULES, web: false, maxOut: 3072,
+      state: { owner: videoOwner_(email), aspect: aspect, lang: lang, seconds: seconds, request: request, context: context },
+      prompt: videoContext_(email, { context: context }, now) + '\n\nYÊU CẦU: ' + request + '\nKhổ ' + aspect + ', dài khoảng ' + seconds + ' giây, chữ trên video bằng ' + VIDEO_LANGS[lang] + '.\n' +
+        'Chia video thành 3–8 MẢNG nối tiếp, chia càng nhỏ càng tốt, mỗi mảng một việc rõ ràng (ví dụ: mở đầu thu hút, nhu cầu / vấn đề của khách, lợi ích chính, chi phí & trợ cấp, trả lời băn khoăn, kêu gọi hành động). ' +
+        'Nếu DỮ LIỆU có PHƯƠNG ÁN / PHONG CÁCH PAGE đã chọn thì bám sát nhịp và kiểu mở đầu đó. Tổng số giây các mảng bằng độ dài video. ' +
+        'Trả JSON: {"title": tên video, "goal": mục tiêu 1 câu, "audience": người xem, "tone": giọng điệu, ' +
+        '"segments": [{"role": tên mảng, "task": việc cụ thể mảng đó phải làm, các ý / số liệu được dùng, "seconds": số giây, "scenes": số cảnh 1–3}]}' };
+  },
+  finish: function (d, sources, st, now) {
+    var segs = (Array.isArray(d.segments) ? d.segments : []).slice(0, 8).map(function (s) {
+      s = s && typeof s === 'object' ? s : {};
+      return { role: vStr_(s.role, 60), task: vStr_(s.task, 600), seconds: vSec_(s.seconds, 3, 30, 6), scenes: Math.max(1, Math.min(3, Math.round(Number(s.scenes) || 1))) };
+    }).filter(function (s) { return s.role && s.task; });
+    if (segs.length < 2) throw err_('CHAT_BUSY', 'Điều phối chưa chia được video. Thử mô tả rõ hơn.');
+    var brief = { title: vStr_(d.title, 80) || 'Video', goal: vStr_(d.goal, 200), audience: vStr_(d.audience, 160), tone: vStr_(d.tone, 120),
+      aspect: st.aspect, lang: st.lang, seconds: st.seconds, request: st.request, segments: segs };
+    var id = 'v' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    locked_(function () {
+      var idx = videoCleanup_(now);
+      idx.push({ id: id, created: now });
+      setProp_(VIDEO_INDEX_KEY, JSON.stringify(idx.slice(-40)));
+      setProp_(VIDEO_KEY_PREFIX + id, JSON.stringify({ owner: st.owner, created: now, brief: brief, context: st.context, runs: {} }));
+    });
+    return { jobId: id, brief: brief };
+  }
+};
 
-/** Step 3 (coordinator): merge every segment, fix order, timing, repetition and compliance; final storyboard. */
-function videoFinal_(email, req, now) {
-  var job = videoJob_(req.jobId, email, now), b = job.brief, parts = [];
+VIDEO_STEPS.segment = {
+  prep: function (email, req, now) {
+    var job = videoJob_(req.jobId, email, now), i = Number(req.index), segs = job.brief.segments;
+    if (!(i >= 0 && i < segs.length && i === Math.floor(i))) throw err_('BAD_REQUEST', 'Mảng không hợp lệ.');
+    locked_(function () {
+      var fresh = videoJob_(req.jobId, email, now);
+      fresh.runs[i] = (fresh.runs[i] || 0) + 1;
+      if (fresh.runs[i] > 3) throw err_('VIDEO_LIMIT', 'Mảng này đã chạy lại quá nhiều lần. Tạo lại video.');
+      setProp_(VIDEO_KEY_PREFIX + req.jobId, JSON.stringify(fresh));
+    });
+    var seg = segs[i], b = job.brief;
+    return { system: 'Bạn là chuyên viên phụ trách MẢNG "' + seg.role + '" trong đội sản xuất video. Chỉ làm đúng việc của mảng mình; các mảng khác do người khác làm. ' + VIDEO_RULES,
+      web: true, maxOut: 3072, state: { jobId: req.jobId, index: i, role: seg.role },
+      prompt: videoContext_(email, { context: job.context }, now) + '\n\nVIDEO: ' + b.title + ' · mục tiêu: ' + b.goal + ' · người xem: ' + b.audience + ' · giọng: ' + b.tone +
+        ' · khổ ' + b.aspect + ' · chữ bằng ' + VIDEO_LANGS[b.lang] + '.\nCÁC MẢNG: ' + segs.map(function (s, k) { return (k + 1) + '. ' + s.role + (k === i ? ' (MẢNG CỦA BẠN)' : ''); }).join(' → ') +
+        '\nVIỆC CỦA BẠN: ' + seg.task + '\nThời lượng ' + seg.seconds + ' giây, ' + seg.scenes + ' cảnh. Nếu cần số liệu thực tế (giá, trợ cấp) thì tìm nguồn chính thức; không chắc thì bỏ số.\n' +
+        'Trả JSON: {"scenes": [' + VIDEO_SCENE_SPEC + '], "facts": [điều cần người dùng kiểm tra lại, tiếng Việt]}' };
+  },
+  finish: function (d, sources, st) {
+    var scenes = videoScenes_(d.scenes, 3);
+    if (!scenes.length) throw err_('CHAT_BUSY', 'Mảng "' + st.role + '" chưa ra cảnh nào. Bấm thử lại.');
+    var out = { index: st.index, role: st.role, scenes: scenes,
+      facts: (Array.isArray(d.facts) ? d.facts : []).slice(0, 4).map(function (f) { return vStr_(f, 200); }).filter(Boolean),
+      sources: vrSources_(d.sources, sources).slice(0, 6) };
+    if (!prop_(VIDEO_KEY_PREFIX + st.jobId)) throw err_('NOT_FOUND', 'Phiên tạo video đã hết hạn. Tạo lại từ đầu.');
+    setProp_(VIDEO_KEY_PREFIX + st.jobId + '_s' + st.index, JSON.stringify(out).slice(0, 8800));
+    return out;
+  }
+};
+
+function videoParts_(jobId, b) {
+  var parts = [];
   for (var i = 0; i < b.segments.length; i++) {
-    var raw = prop_(VIDEO_KEY_PREFIX + req.jobId + '_s' + i);
+    var raw = prop_(VIDEO_KEY_PREFIX + jobId + '_s' + i);
     if (!raw) throw err_('BAD_REQUEST', 'Mảng ' + (i + 1) + ' chưa xong.');
     parts.push(JSON.parse(raw));
   }
-  var system = 'Bạn là ĐIỀU PHỐI SẢN XUẤT, đang duyệt bản cuối. ' + VIDEO_RULES;
-  var prompt = videoContext_(email, { context: job.context }, now) + '\n\nVIDEO: ' + b.title + ' · mục tiêu: ' + b.goal + ' · người xem: ' + b.audience + ' · khổ ' + b.aspect +
-    ' · dài ' + b.seconds + ' giây · chữ bằng ' + VIDEO_LANGS[b.lang] + '.\nCÁC MẢNG ĐÃ LÀM (JSON):\n' + JSON.stringify(parts.map(function (p) { return { role: p.role, scenes: p.scenes, facts: p.facts }; })) +
-    '\n\nGhép thành bản cuối: giữ thứ tự mảng, nối mạch, bỏ trùng lặp, thống nhất giọng và cách viết số, rút gọn chữ quá dài, chỉnh số giây để tổng ≈ ' + b.seconds +
-    ' giây, cảnh cuối là type "cta" (kêu gọi hành động nhẹ nhàng: đặt lái thử / nhắn tin). Kiểm tra các quy tắc; sửa chỗ vi phạm. Tối đa 14 cảnh.\n' +
-    'Trả JSON: {"title": tên, "scenes": [' + VIDEO_SCENE_SPEC + '], "checks": [điều đã kiểm tra / đã sửa, tiếng Việt], "warnings": [điều người dùng phải kiểm tra trước khi đăng, tiếng Việt], ' +
-    '"post": đoạn chú thích bài đăng ngắn kèm hashtag (cùng ngôn ngữ video)}';
-  var r = videoAgent_(system, prompt, false, 6144), d = r.data;
-  var scenes = videoScenes_(d.scenes, 14);
-  if (scenes.length < 2) scenes = parts.reduce(function (a, p) { return a.concat(p.scenes); }, []).slice(0, 14); // fall back to the raw segments
-  var list = function (v, n) { return (Array.isArray(v) ? v : []).slice(0, n).map(function (x) { return vStr_(x, 240); }).filter(Boolean); };
-  var facts = parts.reduce(function (a, p) { return a.concat(p.facts); }, []);
-  var sources = [], seen = {};
-  parts.forEach(function (p) { p.sources.forEach(function (s) { if (!seen[s.url] && sources.length < 10) { seen[s.url] = 1; sources.push(s); } }); });
-  locked_(function () {
-    var props = PropertiesService.getScriptProperties();
-    props.deleteProperty(VIDEO_KEY_PREFIX + req.jobId);
-    for (var k = 0; k < 6; k++) props.deleteProperty(VIDEO_KEY_PREFIX + req.jobId + '_s' + k);
-  });
-  return { storyboard: { title: vStr_(d.title, 80) || b.title, aspect: b.aspect, lang: b.lang, scenes: scenes,
-    checks: list(d.checks, 8), warnings: list(d.warnings, 8).concat(facts.slice(0, 6)), post: vStr_(d.post, 600), sources: sources } };
+  return parts;
 }
+VIDEO_STEPS.final = {
+  prep: function (email, req, now) {
+    var job = videoJob_(req.jobId, email, now), b = job.brief, parts = videoParts_(req.jobId, b);
+    return { system: 'Bạn là ĐIỀU PHỐI SẢN XUẤT, đang duyệt bản cuối. ' + VIDEO_RULES, web: false, maxOut: 6144, state: { jobId: req.jobId },
+      prompt: videoContext_(email, { context: job.context }, now) + '\n\nVIDEO: ' + b.title + ' · mục tiêu: ' + b.goal + ' · người xem: ' + b.audience + ' · khổ ' + b.aspect +
+        ' · dài ' + b.seconds + ' giây · chữ bằng ' + VIDEO_LANGS[b.lang] + '.\nCÁC MẢNG ĐÃ LÀM (JSON):\n' + JSON.stringify(parts.map(function (p) { return { role: p.role, scenes: p.scenes, facts: p.facts }; })) +
+        '\n\nGhép thành bản cuối: giữ thứ tự mảng, nối mạch, bỏ trùng lặp, thống nhất giọng và cách viết số, rút gọn chữ quá dài, chỉnh số giây để tổng ≈ ' + b.seconds +
+        ' giây, cảnh cuối là type "cta" (kêu gọi hành động nhẹ nhàng: đặt lái thử / nhắn tin). Kiểm tra các quy tắc; sửa chỗ vi phạm. Tối đa 14 cảnh.\n' +
+        'Trả JSON: {"title": tên, "scenes": [' + VIDEO_SCENE_SPEC + '], "checks": [điều đã kiểm tra / đã sửa, tiếng Việt], "warnings": [điều người dùng phải kiểm tra trước khi đăng, tiếng Việt], ' +
+        '"post": đoạn chú thích bài đăng ngắn kèm hashtag (cùng ngôn ngữ video)}' };
+  },
+  finish: function (d, sources, st) {
+    var raw = prop_(VIDEO_KEY_PREFIX + st.jobId);
+    if (!raw) throw err_('NOT_FOUND', 'Phiên tạo video đã hết hạn. Tạo lại từ đầu.');
+    var b = JSON.parse(raw).brief, parts = videoParts_(st.jobId, b);
+    var scenes = videoScenes_(d.scenes, 14);
+    if (scenes.length < 2) scenes = parts.reduce(function (a, p) { return a.concat(p.scenes); }, []).slice(0, 14); // fall back to the raw segments
+    var list = function (v, n) { return (Array.isArray(v) ? v : []).slice(0, n).map(function (x) { return vStr_(x, 240); }).filter(Boolean); };
+    var facts = parts.reduce(function (a, p) { return a.concat(p.facts); }, []);
+    var srcs = vrSources_(parts.reduce(function (a, p) { return a.concat(p.sources); }, []), []);
+    locked_(function () {
+      var props = PropertiesService.getScriptProperties();
+      props.deleteProperty(VIDEO_KEY_PREFIX + st.jobId);
+      for (var k = 0; k < 8; k++) props.deleteProperty(VIDEO_KEY_PREFIX + st.jobId + '_s' + k);
+    });
+    return { storyboard: { title: vStr_(d.title, 80) || b.title, aspect: b.aspect, lang: b.lang, scenes: scenes,
+      checks: list(d.checks, 8), warnings: list(d.warnings, 8).concat(facts.slice(0, 6)), post: vStr_(d.post, 600), sources: srcs } };
+  }
+};
+
+function videoPlan_(email, req, now) { return videoRun_('plan', email, req, now); }
+function videoSegment_(email, req, now) { return videoRun_('segment', email, req, now); }
+function videoFinal_(email, req, now) { return videoRun_('final', email, req, now); }
