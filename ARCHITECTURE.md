@@ -50,7 +50,7 @@ flowchart LR
 
 - Trang mặc định sau khi đăng nhập. Trình duyệt gửi `op: chat` gồm câu hỏi mới, tốc độ (`mode`) và
   `chatContext(S)` (logic.js): tên ký, thống kê tháng (giao / đặt / lái thử / khách mới), mẫu xe & giá tham khảo (có nguồn,
-  ngày kiểm tra), 60 cơ hội gần nhất (giai đoạn, mẫu xe, ngày, giá, thanh toán), khách (tên, nguồn, nhãn, tình trạng) và
+  ngày kiểm tra), 60 cơ hội gần nhất (giai đoạn, mẫu xe, ngày, giá, thanh toán), khách (tên, khu vực tỉnh / thành phố để tra trợ cấp, nguồn, nhãn, tình trạng) và
   mẫu tin nhắn; tối đa 24.000 ký tự. **Không gửi** số điện thoại, email / LINE, ghi chú của khách hay ghi chú cơ hội.
 - **Vai trò**: "Hani Assistant" = thư ký ảo + Sales Supervisor + Sales Consultant (hướng dẫn hệ thống trong `Code.gs`).
 - **Bộ nhớ chỉ cho tài khoản chính (Hani)**: `MEMORY_EMAILS` (mặc định là email **đầu tiên** trong `ALLOWED_EMAILS`).

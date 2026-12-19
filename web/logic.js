@@ -60,7 +60,7 @@
   }
   function cleanCustomer(x) {
     return { id: str(x.id, 40), name: str(x.name, 120), phone: str(x.phone, 40), channel: CHANNELS.includes(x.channel) ? x.channel : 'Khác',
-      handle: str(x.handle, 120), tags: str(x.tags, 200), note: str(x.note, 2000),
+      handle: str(x.handle, 120), tags: str(x.tags, 200), area: str(x.area, 80), note: str(x.note, 2000),
       nextFollowUp: date(x.nextFollowUp), createdAt: date(x.createdAt) };
   }
   function cleanDeal(x) {
@@ -272,17 +272,17 @@
       `- ${one(p.name, 120)} | ${one(p.trim, 80) || '-'} | ${p.price ? m(p.price) : '-'} | ${one(p.source, 200) || 'chưa có nguồn'} | ${p.checkedAt || 'chưa kiểm tra'} | ${one(p.note, 200) || '-'}`);
     const deals = state.deals.slice().sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')).slice(0, 60).map((x) => {
       const c = byId[x.customerId];
-      return `- ${x.code} | ${STAGE_LABEL[x.stage]} | ${c ? one(c.name, 60) : 'Khách chưa ghi'} | ${one([x.modelName, x.config].filter(Boolean).join(' '), 120) || '-'} | lái thử ${x.testDriveDate || '-'} | đặt ${x.orderDate || '-'} | giao ${x.deliveryDate || '-'} | ${x.price ? m(x.price) : '-'} | ${x.payment}${x.tradeIn ? ' | có xe cũ đổi' : ''}${x.stage === 'lost' && x.lostReason ? ' | lý do: ' + one(x.lostReason, 100) : ''}`;
+      return `- ${x.code} | ${STAGE_LABEL[x.stage]} | ${c ? one(c.name, 60) + (c.area ? ' (' + one(c.area, 40) + ')' : '') : 'Khách chưa ghi'} | ${one([x.modelName, x.config].filter(Boolean).join(' '), 120) || '-'} | lái thử ${x.testDriveDate || '-'} | đặt ${x.orderDate || '-'} | giao ${x.deliveryDate || '-'} | ${x.price ? m(x.price) : '-'} | ${x.payment}${x.subsidy ? ' | trợ cấp ước tính ' + m(x.subsidy) : ''}${x.tradeIn ? ' | có xe cũ đổi' : ''}${x.stage === 'lost' && x.lostReason ? ' | lý do: ' + one(x.lostReason, 100) : ''}`;
     });
     const customers = state.customers.slice(0, 80).map((c) => {
       const s = customerStats(state, c.id);
-      return `- ${one(c.name, 60)} | ${c.channel} | ${one(c.tags, 80) || '-'} | ${s.openStage ? STAGE_LABEL[s.openStage] : s.delivered ? 'đã giao ' + s.delivered + ' xe' : 'chưa có cơ hội'}${c.nextFollowUp ? ' | hẹn liên hệ ' + c.nextFollowUp : ''}`;
+      return `- ${one(c.name, 60)} | ${one(c.area, 80) || 'chưa rõ khu vực'} | ${c.channel} | ${one(c.tags, 80) || '-'} | ${s.openStage ? STAGE_LABEL[s.openStage] : s.delivered ? 'đã giao ' + s.delivered + ' xe' : 'chưa có cơ hội'}${c.nextFollowUp ? ' | hẹn liên hệ ' + c.nextFollowUp : ''}`;
     });
     const templates = state.templates.map((t) => `- ${one(t.title, 80)}: ${one(t.body, 300)}`);
     const sections = [
       [lines.pop(), models.length ? models : ['(chưa nhập mẫu xe)']],
       ['CƠ HỘI BÁN (mã | giai đoạn | khách | mẫu xe | lái thử | đặt | giao | giá | thanh toán):', deals],
-      ['KHÁCH (tên | kênh | nhãn | tình trạng):', customers],
+      ['KHÁCH (tên | khu vực | kênh | nhãn | tình trạng):', customers],
       ['MẪU TIN NHẮN:', templates],
     ];
     let out = lines.join('\n');

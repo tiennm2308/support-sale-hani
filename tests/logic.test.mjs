@@ -110,12 +110,16 @@ test('CSV export has a BOM, quotes fields and labels stages', () => {
 test('chatContext: pipeline facts for the bot, never phone/handle/notes, bounded size', () => {
   const s = L.sampleState(T);
   s.customers[0].note = 'SECRET-NOTE'; s.customers[0].handle = 'line-secret'; s.deals[0].note = 'DEAL-SECRET';
+  s.customers[2].area = '東京都世田谷区'; s.deals[2].subsidy = 650000;
   const ctx = L.chatContext(s, T);
   for (const c of s.customers) assert.ok(ctx.includes(c.name));
   for (const leak of ['090-0000', 'SECRET-NOTE', 'line-secret', 'DEAL-SECRET']) assert.ok(!ctx.includes(leak), leak);
   assert.match(ctx, /Sample Model A \| Long Range \| ¥6,000,000/);
   assert.match(ctx, /D-0003 \| Đã đặt · chờ giao \| Sample Khách 03/);
   assert.match(ctx, /giao 1 xe/);
+  assert.match(ctx, /Sample Khách 03 \| 東京都世田谷区 \|/, 'area is sent so the assistant can look up local subsidies');
+  assert.match(ctx, /Sample Khách 03 \(東京都世田谷区\)[^\n]*trợ cấp ước tính ¥650,000/);
+  assert.match(ctx, /Sample Khách 01 \| chưa rõ khu vực/);
   assert.ok(!/shop|tồn kho/i.test(ctx));
   const big = L.emptyState();
   for (let i = 0; i < 3000; i++) big.customers.push(L.cleanCustomer({id: 'c' + i, name: 'Sample customer ' + i}));
