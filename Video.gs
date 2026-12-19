@@ -83,7 +83,7 @@ function videoCleanup_(now) {
 /* Each step = prep (validate, count, build the prompt; runs in the user's request) + finish (clean the model's JSON
    and store the result; runs right away for Gemini / Groq, or when the Mac worker posts Muse's answer).
    videoRun_ picks the engine: Muse when the owner's Mac worker is online (or engine "muse"), otherwise Gemini. */
-var VIDEO_STEPS = {};
+var VIDEO_STEPS = typeof VIDEO_STEPS === "object" && VIDEO_STEPS ? VIDEO_STEPS : {}; // shared with Trend.gs (Apps Script loads files A–Z)
 function videoOwner_(email) { return sha_('vid|' + email); }
 
 VIDEO_STEPS.plan = {
