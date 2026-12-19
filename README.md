@@ -97,3 +97,10 @@ cd CosyVoice && ../.venv/bin/python -c "from huggingface_hub import snapshot_dow
 
 Cần `ffmpeg` (`/usr/local/bin/ffmpeg`). Chạy worker kèm giọng: `node tools/muse-worker.mjs --voice` (một việc giọng mỗi
 lúc, cạnh các slot Muse).
+
+### Kết nối Muse (một lần)
+
+Trên máy Mac, trong thư mục repo: `node tools/muse-worker.mjs --connect <URL /exec của Apps Script> --voice`
+(trang Tạo video hiện sẵn lệnh đúng, bấm "Sao chép lệnh"). Máy Mac hiện một mã 6 số; trên web bấm "Đồng ý kết nối"
+khi đúng mã. Khoá bí mật nằm lại trên máy Mac (`~/.config/support-sale-hani/muse-worker.json`, quyền 600), máy chủ
+chỉ giữ hash. Những lần sau chỉ cần `node tools/muse-worker.mjs --voice`.

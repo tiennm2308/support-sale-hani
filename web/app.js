@@ -823,20 +823,37 @@
     return `<li><span class="agent-ico" aria-hidden="true">${ico}</span><div class="grow"><b>${esc(name)}</b><small>${esc(task)}${esc(extra)}${s.note ? ` · ${esc(s.note)}` : ''}${st === 'error' && s.error ? ` · ${esc(s.error)}` : ''}</small></div>
       ${engineBadge(s)}<span class="pill ${VSTATUS[st][1]}">${VSTATUS[st][0]}</span>${st === 'error' && retry ? `<button class="btn small" data-act="${retry}">Thử lại</button>` : ''}</li>`;
   }
+  let vStatusTimer = null;
+  /** While the video page is open and Muse is not running, re-check every 10 s (picks up a Mac asking to connect). */
+  function vWatchWorker() {
+    if (vStatusTimer || UI.tab !== 'video' || (V.worker && V.worker.online && !V.worker.pending)) return;
+    vStatusTimer = setTimeout(async () => { vStatusTimer = null; if (UI.tab === 'video' && session()) { await videoWorkerStatus(); vWatchWorker(); } }, 10000);
+  }
+  async function videoApprove() {
+    const x = session(); if (!x) return authExpired();
+    try { const r = await api('videoWorkerApprove', { token: x.token, code: V.worker.pending.code }); V.worker = r.worker; toast('Đã kết nối máy Mac. Worker sẽ bắt đầu nhận việc.'); } catch (e) { videoError(e); }
+    render();
+  }
   function museCard() {
-    const w = V.worker;
-    const state = !w ? 'Đang kiểm tra…' : w.online ? '🟢 Muse đang chạy trên máy Mac: mọi bước sẽ do Muse làm' : w.paired ? '⚪ Máy Mac chưa chạy worker: các bước sẽ do Gemini làm' : '⚪ Chưa kết nối Muse: các bước sẽ do Gemini làm';
-    return `<details class="muse" ${V.pair ? 'open' : ''}><summary>${state}</summary>
-      <p class="muted small">Muse chạy trên máy Mac của chủ tài khoản (qua cầu nối muse-web-mcp). Bật worker để dùng Muse tối đa; máy tắt thì Gemini tự làm thay.</p>
-      <div class="actions"><button class="btn small" data-act="vpair">${w && w.paired ? 'Tạo mã kết nối mới' : '🔗 Kết nối Muse'}</button><button class="btn small" data-act="vworker">Kiểm tra lại</button></div>
-      ${w && w.paired && !V.pair ? '<p class="muted small">Tạo mã mới sẽ ngắt máy đã kết nối trước đó.</p>' : ''}
-      ${V.pair ? `<p class="small">Trên máy Mac, trong thư mục support-sale-hani, chạy một lần:</p><pre class="code">node tools/muse-worker.mjs --pair ${esc(V.pair)}</pre>
-        <p class="small">Rồi để worker chạy (thêm <code>--slots 3</code> để Muse làm 3 việc cùng lúc sau khi chuẩn bị slot bằng <code>--setup-slots 3</code>):</p><pre class="code">node tools/muse-worker.mjs</pre>
-        <div class="actions"><button class="btn small" data-act="vpaircopy">Sao chép lệnh kết nối</button></div><p class="muted small">Mã này là khoá bí mật: đừng gửi cho người khác.</p>` : ''}
+    const w = V.worker, cmd = `node tools/muse-worker.mjs --connect ${new URL(CFG.apiUrl || '/api', location.href).href} --voice`;
+    const state = !w ? 'Đang kiểm tra…' : w.online ? `🟢 Muse đang chạy${w.device ? ' trên ' + w.device : ''}: mọi bước sẽ do Muse làm` : w.paired ? `⚪ ${w.device || 'Máy Mac'} đã kết nối nhưng worker đang tắt: các bước sẽ do Gemini làm` : '⚪ Chưa kết nối Muse: các bước sẽ do Gemini làm';
+    return `<details class="muse" ${(w && w.pending) || V.pair ? 'open' : ''}><summary>${state}</summary>
+      ${w && w.pending ? `<div class="notice"><b>💻 ${esc(w.pending.device)}</b> muốn kết nối · mã <b>${esc(w.pending.code.slice(0, 3) + ' ' + w.pending.code.slice(3))}</b>
+        <p class="small">Đúng mã đang hiện trên máy Mac thì bấm Đồng ý.</p><div class="actions"><button class="btn primary small" data-act="vapprove">Đồng ý kết nối</button></div></div>` : ''}
+      <p class="muted small">Muse chạy trên máy Mac của chủ tài khoản (qua cầu nối muse-web-mcp). Máy tắt thì Gemini tự làm thay.</p>
+      ${w && w.online ? '' : `<p class="small">${w && w.paired ? 'Bật lại worker' : 'Kết nối'}: trên máy Mac, trong thư mục support-sale-hani, chạy:</p><pre class="code">${esc(w && w.paired ? 'node tools/muse-worker.mjs --voice' : cmd)}</pre>
+        <div class="actions"><button class="btn small" data-act="vcmdcopy">Sao chép lệnh</button><button class="btn small" data-act="vworker">Kiểm tra lại</button></div>
+        ${w && w.paired ? '' : '<p class="muted small">Lệnh sẽ hiện một mã; trang này tự hiện nút "Đồng ý kết nối" trong vài giây.</p>'}`}
+      <details><summary class="small">Cách khác: mã kết nối thủ công</summary>
+        <div class="actions"><button class="btn small" data-act="vpair">${w && w.paired ? 'Tạo mã kết nối mới' : 'Tạo mã kết nối'}</button></div>
+        ${w && w.paired && !V.pair ? '<p class="muted small">Tạo mã mới sẽ ngắt máy đã kết nối trước đó.</p>' : ''}
+        ${V.pair ? `<pre class="code">node tools/muse-worker.mjs --pair ${esc(V.pair)}</pre><div class="actions"><button class="btn small" data-act="vpaircopy">Sao chép lệnh</button></div><p class="muted small">Mã này là khoá bí mật: đừng gửi cho người khác.</p>` : ''}
+      </details>
     </details>`;
   }
   PAGES.video = function () {
     if (!V.worker && session()) setTimeout(videoWorkerStatus, 0);
+    setTimeout(vWatchWorker, 0);
     const busy = vBusy(), b = V.brief, rs = vResearching(), R = V.research;
     const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
     let html = `
@@ -1117,6 +1134,8 @@
     vcrew: (k) => videoCrew(k),
     vpair: () => videoPair(),
     vpaircopy: () => copy(`node tools/muse-worker.mjs --pair ${V.pair}`),
+    vcmdcopy: () => copy(V.worker && V.worker.paired ? 'node tools/muse-worker.mjs --voice' : `node tools/muse-worker.mjs --connect ${new URL(CFG.apiUrl || '/api', location.href).href} --voice`),
+    vapprove: () => videoApprove(),
     vworker: () => { V.worker = null; render(); return videoWorkerStatus(); },
     vvoice: () => videoRecordVoice(),
     vvoiceclear: () => { if (V.voice && V.voice.url) URL.revokeObjectURL(V.voice.url); V.voice = null; render(); },
