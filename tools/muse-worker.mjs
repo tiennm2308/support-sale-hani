@@ -7,7 +7,8 @@
 // Parallel: one bridge profile = one Muse chat at a time. Each extra "slot" is its own Chrome profile (its own
 // MUSE_CONFIG), logged in once; the worker then runs one task per slot at the same time.
 //
-//   node tools/muse-worker.mjs --pair <code>   once: save the pairing code from the page (Tạo video → Kết nối Muse)
+//   node tools/muse-worker.mjs --connect <API URL>   once: ask to connect; approve it on the page (Tạo video), then it runs
+//   node tools/muse-worker.mjs --pair <code>   (older way) save the pairing code shown on the page
 //   node tools/muse-worker.mjs                  run (polls every 10 s; Ctrl+C to stop)
 //   node tools/muse-worker.mjs --once           take at most one task, then exit
 //   node tools/muse-worker.mjs --setup-slots 3  prepare 3 slots (prints the one-time Muse login for each new one)
@@ -20,7 +21,8 @@
 // MUSE_CMD='["/path/python","/path/server.py"]' overrides the bridge command (tests use a fake).
 import {spawn} from 'node:child_process';
 import {readFileSync, writeFileSync, mkdirSync, chmodSync, mkdtempSync, rmSync, existsSync} from 'node:fs';
-import {homedir, tmpdir} from 'node:os';
+import {homedir, tmpdir, hostname} from 'node:os';
+import {createHash, randomBytes} from 'node:crypto';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -84,6 +86,24 @@ export function parsePairCode(code) {
   const ok = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url) || /^http:\/\/(127\.0\.0\.1|localhost):\d+\/api$/.test(url);
   if (!ok || !/^[a-f0-9]{64}$/.test(secret)) throw new Error('Mã kết nối không hợp lệ.');
   return {url, secret};
+}
+
+const API_URL = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$|^http:\/\/(127\.0\.0\.1|localhost):\d+\/api$/;
+/** TV-style connect: own secret, only its hash leaves the Mac; waits until a signed-in user approves on the page. */
+export async function connectWorker({url, api, device = 'Mac ' + hostname().split('.')[0], log = console.log, wait = (ms) => new Promise((r) => setTimeout(r, ms)), timeoutMs = 15 * 60_000}) {
+  if (!API_URL.test(String(url))) throw new Error('Địa chỉ máy chủ không hợp lệ (cần URL /exec của Apps Script).');
+  const secret = randomBytes(32).toString('hex'), hash = createHash('sha256').update('vrw|' + secret).digest('hex');
+  const {code} = await api({op: 'videoWorkerClaim', action: 'start', hash, device});
+  log(`Mở trang Tạo video trên web Hani và bấm "Đồng ý kết nối" (mã ${code.slice(0, 3)} ${code.slice(3)}, máy "${device}").`);
+  for (const t0 = Date.now(); Date.now() - t0 < timeoutMs;) {
+    await wait(4000);
+    if ((await api({op: 'videoWorkerClaim', action: 'check', hash})).approved) return {url, secret};
+  }
+  throw new Error('Hết 15 phút chưa được đồng ý. Chạy lại lệnh kết nối.');
+}
+function saveConfig(cfg) {
+  mkdirSync(dirname(CONFIG), {recursive: true, mode: 0o700});
+  writeFileSync(CONFIG, JSON.stringify(cfg), {mode: 0o600}); chmodSync(CONFIG, 0o600);
 }
 
 export function makeApi(url, fetchImpl = fetch) {
@@ -161,6 +181,13 @@ async function main(argv) {
     await makeApi(p.url)({op: 'videoWorker', secret: p.secret, action: 'ping'});
     console.log(`Đã kết nối. Lưu ở ${CONFIG}. Chạy: node tools/muse-worker.mjs`);
     return;
+  }
+  const ci = argv.indexOf('--connect');
+  if (ci >= 0) {
+    const url = argv[ci + 1] || '';
+    const got = await connectWorker({url, api: makeApi(url)});
+    saveConfig(Object.assign(readConfig() || {}, got));
+    console.log(`Đã kết nối. Lưu ở ${CONFIG}.`);
   }
   const cfg = readConfig();
   if (!cfg) { console.error('Chưa kết nối. Trên trang Tạo video bấm "Kết nối Muse", rồi chạy: node tools/muse-worker.mjs --pair <mã>'); process.exit(2); }

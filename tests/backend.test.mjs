@@ -622,3 +622,27 @@ test('voice clone: own sample with consent, Mac-only task (no API fallback), onl
   assert.equal(b.call({op: 'videoVoiceSample', token: hani, delete: true}).voiceSample, false);
   assert.ok(![...b.props.keys()].some((k) => k.startsWith('SSH_VS_')), 'sample removed');
 });
+
+test('Muse connect like a TV sign-in: Mac sends only a hash, the page shows device + code, a signed-in user approves', async () => {
+  const {createHash} = await import('node:crypto');
+  const b = chatSetup(() => ({status: 500, body: {}}));
+  const hani = b.tokenFor('hani@example.com');
+  const secret = 'c'.repeat(64), hash = createHash('sha256').update('vrw|' + secret).digest('hex');
+  assert.equal(b.call({op: 'videoWorkerClaim', action: 'start', hash: 'short'}).error, 'BAD_REQUEST');
+  const {code} = b.call({op: 'videoWorkerClaim', action: 'start', hash, device: 'Mac <b>Studio</b>'});
+  assert.match(code, /^\d{6}$/);
+  assert.ok(![...b.props.values()].some((v) => String(v).includes(secret)), 'secret never sent');
+  assert.deepEqual(b.call({op: 'videoWorkerClaim', action: 'check', hash}).approved, false);
+  const st = b.call({op: 'videoWorkerStatus', token: hani}).worker;
+  assert.deepEqual(st.pending, {code, device: 'Mac bStudiob'});
+  assert.equal(b.call({op: 'videoWorkerApprove', token: 'f'.repeat(64), code}).error, 'AUTH_REQUIRED');
+  assert.equal(b.call({op: 'videoWorkerApprove', token: hani, code: '000000' === code ? '111111' : '000000'}).error, 'NOT_FOUND');
+  assert.deepEqual(b.call({op: 'videoWorkerApprove', token: hani, code}).worker, {paired: true, online: false, device: 'Mac bStudiob'});
+  assert.equal(b.call({op: 'videoWorkerClaim', action: 'check', hash}).approved, true);
+  assert.equal(b.call({op: 'videoWorker', secret, action: 'ping'}).pong, true, 'the Mac now works with its own secret');
+  assert.equal(b.call({op: 'videoWorkerStatus', token: hani}).worker.pending, undefined);
+  // Requests expire after 15 minutes.
+  const late = b.call({op: 'videoWorkerClaim', action: 'start', hash: 'd'.repeat(64)});
+  b.tick(16 * 60000);
+  assert.equal(b.call({op: 'videoWorkerApprove', token: hani, code: late.code}).error, 'NOT_FOUND');
+});

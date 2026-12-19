@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 (2026-12-19)
+- Connect Muse like a TV sign-in: `node tools/muse-worker.mjs --connect <API URL> --voice` makes its own secret on the
+  Mac and sends only its hash with the device name; the Tạo video page shows "<device> muốn kết nối · mã 123 456"
+  and a signed-in user taps "Đồng ý kết nối" (no copy-pasting a key back). Requests expire after 15 minutes.
+  The page re-checks every 10 s while Muse is off, shows which Mac runs it, and the exact command to run.
+
 ## 0.8.0 (2026-12-19)
 - Cloned voice: the user records a short sample of their own voice (consent checkbox; any device's microphone);
   the owner's Mac reads every scene's line in that voice with the open-source Fun-CosyVoice3 model

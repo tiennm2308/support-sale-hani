@@ -60,3 +60,17 @@ test('muse worker voice slot: fetches the sample, runs the model script, encodes
   const done = sent.find((x) => x.action === 'done');
   assert.deepEqual(JSON.parse(done.text).clips.map((c) => [c.scene, c.ms, Buffer.from(c.b64, 'base64').toString()]), [[1, 1500, 'wav:あ'], [2, 1500, 'wav:い']]);
 });
+
+test('muse worker connect: sends hash + device, prints the code, returns the secret once approved; rejects odd URLs', async () => {
+  const {connectWorker} = await import('../tools/muse-worker.mjs');
+  const {createHash} = await import('node:crypto');
+  const sent = [], logs = [];
+  let checks = 0;
+  const api = async (b) => { sent.push(b); if (b.action === 'start') return {code: '042917'}; checks++; return {approved: checks >= 2}; };
+  const got = await connectWorker({url: 'https://script.google.com/macros/s/AKfy_x/exec', api, device: 'Mac test', log: (m) => logs.push(m), wait: async () => {}});
+  assert.match(got.secret, /^[a-f0-9]{64}$/);
+  assert.equal(sent[0].hash, createHash('sha256').update('vrw|' + got.secret).digest('hex'));
+  assert.ok(sent.every((x) => !JSON.stringify(x).includes(got.secret)), 'secret stays on the Mac');
+  assert.match(logs[0], /mã 042 917/);
+  await assert.rejects(connectWorker({url: 'https://evil.example/exec', api, wait: async () => {}}), /không hợp lệ/);
+});
