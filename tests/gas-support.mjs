@@ -61,7 +61,7 @@ export function loadBackend({allowedEmail = 'hani@example.com', clientId = 'test
     ContentService: {MimeType: {JSON: 'json'}, createTextOutput: (t) => ({text: t, setMimeType() { return this; }})},
   };
   vm.createContext(ctx);
-  vm.runInContext(readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8'), ctx);
+  for (const f of ['Code.gs', 'Video.gs']) vm.runInContext(readFileSync(new URL('../gas/' + f, import.meta.url), 'utf8'), ctx);
   const call = (req) => JSON.parse(ctx.doPost({postData: {contents: JSON.stringify(req)}}).text);
   const idToken = (email, extra = {}) => {
     const t = 'tok-' + randomUUID();

@@ -179,3 +179,20 @@ body.locked .shell, body.locked .bottom-nav { display: none; }
 .goal .bar { position: relative; height: 8px; background: var(--line); border-radius: 99px; overflow: visible; }
 .goal .bar i { display: block; height: 100%; background: var(--brand); border-radius: 99px; }
 .goal .bar s { position: absolute; top: -3px; width: 2px; height: 14px; background: #333; text-decoration: none; }
+
+/* Video studio */
+.video-form .fields{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.video-form .field.full{grid-column:1/-1}
+.agents li{align-items:flex-start}.agent-ico{font-size:20px;line-height:1.4}
+.video-grid{align-items:start}
+.video-stage{background:#111;border-radius:12px;overflow:hidden;margin:6px auto 8px;max-width:100%}
+.video-stage.ar-9x16{width:min(100%,340px);aspect-ratio:9/16}.video-stage.ar-16x9{width:100%;aspect-ratio:16/9}.video-stage.ar-1x1{width:min(100%,420px);aspect-ratio:1}
+.video-canvas{width:100%;height:100%;display:block}
+.video-progress{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-bottom:10px}.video-progress i{display:block;height:100%;background:var(--brand);transition:width .2s}
+.video-result{width:100%;max-height:420px;border-radius:10px;background:#000;margin-top:10px}
+.scenes{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.scene{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}
+.scene input,.scene textarea,.scene select{width:100%;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-height:40px}
+.scene-head{display:grid;grid-template-columns:auto 1fr auto 76px;gap:8px;align-items:center}.scene-head select{width:auto}
+.two-inputs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.scene-photo{cursor:pointer;color:var(--brand);font-weight:600;min-height:36px;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.bullets{margin:6px 0;padding-left:20px}.bullets.warn li{color:var(--amber)}.pre{white-space:pre-wrap}

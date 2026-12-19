@@ -21,6 +21,7 @@ Tên hãng, mẫu xe và thông tin cá nhân không nằm trong code: người 
 | Khách hàng | Nguồn khách, SĐT, email / LINE, nhãn, ghi chú nhu cầu, ngày hẹn liên hệ, các cơ hội của khách |
 | Mẫu xe & giá | Mẫu, cấu hình, giá tham khảo, nguồn chính thức và ngày kiểm tra (nhắc kiểm tra lại sau 30 ngày) |
 | Tin nhắn mẫu | Soạn cho khách theo mẫu (お問い合わせのお礼, 試乗のご案内, 試乗のお礼, お見積り, 納車日のご案内, 納車後のご連絡) với `{ten}`, `{toi}`, `{mau_xe}`, `{ngay_lai_thu}`, `{ngay_giao}`, `{gia}`, `{ma}` |
+| Tạo video | Mô tả video (hoặc gõ "tạo video …" trong chat) → điều phối chia mảng → mỗi mảng một trợ lý làm song song → điều phối ghép & kiểm tra → sửa cảnh, thêm ảnh → dựng và tải file MP4 ngay trên máy; kèm kịch bản lồng tiếng và chú thích bài đăng |
 | Cài đặt & sao lưu | Tên ký trong tin nhắn, JPY/VND, số ngày hẹn liên hệ lại; tải / nhập file sao lưu, xuất pipeline CSV, đăng xuất |
 
 Dữ liệu cũ dạng shop (format 1: sản phẩm / đơn hàng) được tự chuyển sang dạng mới khi mở app: khách giữ nguyên,

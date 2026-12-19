@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (2026-12-19)
+- Video studio (page "Tạo video", or type "tạo video …" in the chat): a coordinator agent splits the request into
+  3–6 segments, one agent per segment writes its scenes (the page runs them in parallel, each in its own Apps Script
+  execution, with web search for facts), then the coordinator merges, fixes timing / repetition / compliance and lists
+  what to check before posting. The page draws the storyboard on a canvas (title, bullets, number, compare, photo,
+  call-to-action; 9:16, 16:9, 1:1; three palettes) and records an MP4 (WebM where MP4 is not available) in the
+  browser. Scenes are editable; photos stay on the device; a voice-over script and a post caption are provided.
+  Free providers only (Gemini, then Groq; never OpenAI); `VIDEO_DAILY_LIMIT` (default 10 per day).
+
 ## 0.5.1 (2026-12-19)
 - Assistant coaches how to talk to the customer: every explanation about a customer, product, price or subsidy ends with
   "🗣 Nói với khách thế nào" (2–4 natural keigo lines with Vietnamese translation, ending in an easy next step).

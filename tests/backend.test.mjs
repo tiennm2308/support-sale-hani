@@ -418,3 +418,55 @@ test('free tier: Gemini quota → next Gemini model → Groq; all down → frien
   assert.equal(b.call({op: 'chatHistory', token: t}).messages.length, 2, 'failed turn not stored');
   assert.ok(!b.llmCalls.some((c) => c.url.includes('openai.com')), 'no paid API without its key');
 });
+
+test('video: coordinator plans, segment agents run separately, coordinator merges; free providers only; caps and ownership', () => {
+  const calls = [];
+  const b = chatSetup(({url, body}) => {
+    const sys = body.systemInstruction ? body.systemInstruction.parts[0].text : body.messages[0].content;
+    const last = body.contents ? body.contents.at(-1).parts[0].text : body.messages.at(-1).content;
+    calls.push({url, sys, last, web: !!body.tools});
+    let out;
+    if (/đang duyệt bản cuối/.test(sys)) out = {title: 'Final', scenes: [{type: 'title', heading: 'A', seconds: 30}, {type: 'evil', heading: '<b>B</b>', lines: ['1', '2', '3', '4', '5'], seconds: 1},
+      {type: 'cta', heading: 'C', lines: ['予約'], caption: 'x'.repeat(500)}, {type: 'bullets'}], checks: ['ok'], warnings: ['check subsidy'], post: '#EV'};
+    else if (/ĐIỀU PHỐI SẢN XUẤT/.test(sys)) out = {title: 'Plan', goal: 'g', audience: 'a', tone: 't', segments: [{role: 'Hook', task: 'hook task', seconds: 6, scenes: 9}, {role: 'Benefit', task: 'b task', seconds: 8}, {role: '', task: 'no role'}]};
+    else out = {scenes: [{type: 'bullets', heading: sys.includes('"Hook"') ? 'H1' : 'B1', lines: ['x'], seconds: 3}], facts: ['verify']};
+    return {status: 200, body: {candidates: [{content: {parts: [{text: '```json\n' + JSON.stringify(out) + '\n```'}]},
+      groundingMetadata: body.tools ? {groundingChunks: [{web: {uri: 'https://example.gov/subsidy', title: 'example.gov'}}]} : {}}]}};
+  });
+  const hani = b.tokenFor('hani@example.com'), owner = b.tokenFor('owner@example.com');
+  assert.equal(b.call({op: 'videoPlan', token: hani, request: 'x'}).error, 'CHAT_OFF');
+  b.props.set('GEMINI_API_KEY', 'gm'); b.props.set('OPENAI_API_KEY', 'sk-not-used');
+  assert.equal(b.call({op: 'videoPlan', token: 'f'.repeat(64), request: 'x'}).error, 'AUTH_REQUIRED');
+  assert.equal(b.call({op: 'videoPlan', token: hani, request: '  '}).error, 'BAD_REQUEST');
+  const plan = b.call({op: 'videoPlan', token: hani, request: 'Video 30 giây về trợ cấp', aspect: 'bad', seconds: 999, lang: 'xx', context: 'Mẫu xe: Sample Model A'});
+  assert.equal(plan.ok, true, JSON.stringify(plan));
+  assert.deepEqual([plan.brief.aspect, plan.brief.seconds, plan.brief.lang], ['9:16', 90, 'ja']);
+  assert.deepEqual(plan.brief.segments.map((s) => [s.role, s.scenes]), [['Hook', 3], ['Benefit', 1]]);
+  assert.match(calls[0].sys, /ĐIỀU PHỐI SẢN XUẤT/); assert.match(calls[0].last, /Mẫu xe: Sample Model A/); assert.equal(calls[0].web, false);
+  // Segments: each its own call, own role, with web search; another account cannot use the job.
+  assert.equal(b.call({op: 'videoSegment', token: owner, jobId: plan.jobId, index: 0}).error, 'NOT_FOUND');
+  assert.equal(b.call({op: 'videoSegment', token: hani, jobId: plan.jobId, index: 5}).error, 'BAD_REQUEST');
+  assert.equal(b.call({op: 'videoFinal', token: hani, jobId: plan.jobId}).error, 'BAD_REQUEST', 'final needs every segment');
+  const s0 = b.call({op: 'videoSegment', token: hani, jobId: plan.jobId, index: 0});
+  const s1 = b.call({op: 'videoSegment', token: hani, jobId: plan.jobId, index: 1});
+  assert.deepEqual([s0.scenes[0].heading, s1.scenes[0].heading], ['H1', 'B1']);
+  assert.match(calls.at(-1).sys, /MẢNG "Benefit"/); assert.equal(calls.at(-1).web, true);
+  assert.deepEqual(s0.sources, [{title: 'example.gov', url: 'https://example.gov/subsidy'}]);
+  b.call({op: 'videoSegment', token: hani, jobId: plan.jobId, index: 1});
+  assert.equal(b.call({op: 'videoSegment', token: hani, jobId: plan.jobId, index: 1}).error, undefined);
+  assert.equal(b.call({op: 'videoSegment', token: hani, jobId: plan.jobId, index: 1}).error, 'VIDEO_LIMIT', 'a segment runs at most 3 times');
+  // Final: merged by the coordinator, cleaned; job removed afterwards.
+  const fin = b.call({op: 'videoFinal', token: hani, jobId: plan.jobId});
+  assert.equal(fin.ok, true, JSON.stringify(fin));
+  const sb = fin.storyboard;
+  assert.match(calls.at(-1).last, /"H1"[\s\S]*"B1"/);
+  assert.deepEqual(sb.scenes.map((s) => [s.type, s.heading, s.seconds, s.lines.length]), [['title', 'A', 8, 0], ['bullets', '<b>B</b>', 2, 4], ['cta', 'C', 4, 1]]);
+  assert.equal(sb.scenes[2].caption.length, 140);
+  assert.deepEqual(sb.warnings, ['check subsidy', 'verify', 'verify']);
+  assert.equal(b.call({op: 'videoFinal', token: hani, jobId: plan.jobId}).error, 'NOT_FOUND');
+  assert.ok(![...b.props.keys()].some((k) => k.startsWith('SSH_VID_v')), 'job data removed');
+  assert.ok(calls.every((c) => !c.url.includes('openai.com')), 'paid provider never used for video');
+  // Daily cap counts plans.
+  b.props.set('VIDEO_DAILY_LIMIT', '1');
+  assert.equal(b.call({op: 'videoPlan', token: hani, request: 'again'}).error, 'VIDEO_LIMIT');
+});

@@ -151,3 +151,24 @@ test('brief: memory tasks, sales to-dos and monthly delivery goal', () => {
   assert.equal(b.stale, 1);
   assert.equal(L.brief(st, [], {}, '2099-03-15').goalPct, null);
 });
+
+test('video helpers: sizes, timeline, scene at time, wrapping (CJK and words), recorder type, context without customers', () => {
+  assert.deepEqual(L.videoSize('16:9'), {width: 1920, height: 1080});
+  assert.deepEqual(L.videoSize('nope'), {width: 1080, height: 1920});
+  const tl = L.videoTimeline([{seconds: 3}, {seconds: 20}, {}, {seconds: 1}]);
+  assert.deepEqual(tl.items.map((x) => [x.start, x.end]), [[0, 3], [3, 11], [11, 15], [15, 17]]);
+  assert.equal(tl.total, 17);
+  assert.deepEqual([L.videoSceneAt(tl, 4).index, L.videoSceneAt(tl, 7).local, L.videoSceneAt(tl, 99).index], [1, 0.5, 3]);
+  const m = (s) => s.length * 10;
+  assert.deepEqual(L.wrapText('自宅で充電できます。', m, 50), ['自宅で充電', 'できます。']);
+  assert.deepEqual(L.wrapText('save money every single day', m, 120), ['save money', 'every single', 'day']);
+  assert.deepEqual(L.wrapText('あいうえおかきくけこさしすせそ', m, 50, 2), ['あいうえお', 'かきくけ…']);
+  assert.deepEqual(L.wrapText('試乗のご予約はこちら', m, 90), ['試乗のご予', '約はこちら'], 'no one-character orphan');
+  assert.deepEqual(L.videoMime((t) => t.startsWith('video/webm')), {type: 'video/webm;codecs=vp9', ext: 'webm'});
+  assert.deepEqual(L.videoMime((t) => t === 'video/mp4'), {type: 'video/mp4', ext: 'mp4'});
+  assert.deepEqual(L.videoMime(() => { throw new Error('x'); }), {type: '', ext: 'webm'});
+  const s = L.sampleState('2099-07-15');
+  const ctx = L.videoContext(s, [s.models[0].id]);
+  assert.match(ctx, /Mẫu xe: Sample Model A Standard \| giá tham khảo ¥5,000,000/);
+  assert.ok(!ctx.includes('Sample Model B') && !/Khách/.test(ctx), 'only chosen models, no customers');
+});
