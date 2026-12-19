@@ -1,7 +1,9 @@
 # Support Sale Hani
 
-Trợ lý bán hàng cho shop online nhỏ: **đơn hàng, khách hàng, lịch chăm sóc khách, sản phẩm & tồn kho,
-mẫu tin nhắn và báo giá nhanh** (sao chép một chạm để dán vào Zalo / Messenger / Instagram).
+Trợ lý cho **nhân viên tư vấn bán ô tô điện** (sales advisor tại showroom ở Nhật): **pipeline khách**
+(mới quan tâm → lái thử → tư vấn / báo giá → đặt xe → giao xe), lịch liên hệ lại, mẫu xe & giá tham khảo có nguồn,
+tin nhắn mẫu tiếng Nhật kính ngữ, và trợ lý AI kiêm thư ký, mentor cho người mới, sales supervisor và sales consultant.
+Tên hãng, mẫu xe và thông tin cá nhân không nằm trong code: người dùng tự nhập (Hồ sơ, Mẫu xe).
 
 - Giao diện: trang tĩnh trên GitHub Pages (`web/`), tiếng Việt, dùng tốt trên điện thoại.
 - Đăng nhập 2 lớp: **Google** (chỉ đúng 1 tài khoản được phép) **+ mã 8 số gửi về email** (MFA).
@@ -13,12 +15,16 @@ mẫu tin nhắn và báo giá nhanh** (sao chép một chạm để dán vào Z
 
 | Trang | Làm gì |
 |---|---|
-| Hôm nay | Doanh thu/lợi nhuận tháng, đơn đang xử lý, khách còn nợ, khách đến hẹn chăm sóc, đơn chậm, bán chạy, sắp hết hàng |
-| Đơn hàng | Tạo đơn nhiều sản phẩm, giảm giá, phí ship, tiền cọc; trạng thái Mới → Đã chốt → Đang giao → Hoàn tất / Huỷ (hoàn tất thì trừ kho và hẹn chăm sóc khách) |
-| Khách hàng | Kênh liên hệ, nick, SĐT, địa chỉ, tag, ghi chú; tổng mua, lịch sử đơn, ngày hẹn chăm sóc |
-| Sản phẩm | Giá bán, giá vốn, lãi/sp, tồn kho, hàng đang giữ cho đơn |
-| Tin nhắn & báo giá | Báo giá nhanh → sao chép hoặc tạo đơn; mẫu tin nhắn với `{ten}`, `{shop}`, `{san_pham}`, `{tong}`, `{ma_don}`, `{da_tra}`, `{con_lai}` |
-| Cài đặt & sao lưu | Tên shop, VND/JPY, số ngày hẹn chăm sóc, ngưỡng sắp hết; tải/nhập file sao lưu, xuất CSV, đăng xuất |
+| Trợ lý AI | Chat; bản tin "☀️ Hôm nay"; bộ nhớ (khách, việc có hạn, mục tiêu); hồ sơ công việc; bài học hằng ngày cho người mới; soạn tin tiếng Nhật kèm dịch |
+| Hôm nay | Giao xe / đặt xe / lái thử / khách mới trong tháng (so với mục tiêu số xe), lịch lái thử 7 ngày, khách cần liên hệ lại, giao xe sắp tới, cơ hội đứng yên > 7 ngày, pipeline theo giai đoạn |
+| Pipeline | Mỗi cơ hội: khách, mẫu xe, màu / tuỳ chọn, giá tham khảo, thanh toán (tiền mặt / vay / thuê), trợ cấp ước tính, xe cũ đổi, ngày lái thử / đặt / giao; giai đoạn Mới quan tâm → Lái thử → Tư vấn / báo giá → Đã đặt · chờ giao → Đã giao xe / Không mua (giao xe thì tự hẹn hỏi thăm sau giao) |
+| Khách hàng | Nguồn khách, SĐT, email / LINE, nhãn, ghi chú nhu cầu, ngày hẹn liên hệ, các cơ hội của khách |
+| Mẫu xe & giá | Mẫu, cấu hình, giá tham khảo, nguồn chính thức và ngày kiểm tra (nhắc kiểm tra lại sau 30 ngày) |
+| Tin nhắn mẫu | Soạn cho khách theo mẫu (お問い合わせのお礼, 試乗のご案内, 試乗のお礼, お見積り, 納車日のご案内, 納車後のご連絡) với `{ten}`, `{toi}`, `{mau_xe}`, `{ngay_lai_thu}`, `{ngay_giao}`, `{gia}`, `{ma}` |
+| Cài đặt & sao lưu | Tên ký trong tin nhắn, JPY/VND, số ngày hẹn liên hệ lại; tải / nhập file sao lưu, xuất pipeline CSV, đăng xuất |
+
+Dữ liệu cũ dạng shop (format 1: sản phẩm / đơn hàng) được tự chuyển sang dạng mới khi mở app: khách giữ nguyên,
+đơn → cơ hội, sản phẩm → mẫu xe; tồn kho và giá vốn bị bỏ. Máy chủ vẫn giữ bản sao 14 ngày trước đó.
 
 ## Phát triển
 

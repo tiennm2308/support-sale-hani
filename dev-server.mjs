@@ -14,7 +14,7 @@ function fakeMemory(last, sys) {
     return `\n<<<NHỚ\n+ ${/gọi|hẹn|nhắc|giao|nhập/i.test(fact) ? 'viec!' + day(0) : 'khac'}: ${fact}\n>>>`;
   }
   if (/khách nhắn/i.test(last)) return '\n<<<NHỚ\n? khach@Sample Khách: Khách hỏi còn hàng và giá.\n>>>';
-  if (/phỏng vấn/i.test(last)) return '\n<<<NHỚ\n# sells: Mỹ phẩm mẫu (dev)\n# goalRevenue: 5000000\n>>>';
+  if (/phỏng vấn/i.test(last)) return '\n<<<NHỚ\n# sells: Sample Model A (dev)\n# goalUnits: 4\n>>>';
   return '';
 }
 const PORT = Number(process.env.PORT || 8790);

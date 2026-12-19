@@ -49,7 +49,10 @@ main { padding: 26px 30px 90px; max-width: 1200px; width: 100%; outline: none; }
 .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #f3edef; color: var(--muted); white-space: nowrap; }
 .pill.new { background: var(--blue-soft); color: var(--blue); } .pill.confirmed { background: var(--amber-soft); color: var(--amber); }
 .pill.shipping { background: #efe7fb; color: #6a3fb5; } .pill.done { background: var(--green-soft); color: var(--green); }
-.pill.cancelled { background: #f1f1f1; color: #888; text-decoration: line-through; } .pill.red { background: var(--red-soft); color: var(--red); }
+.pill.cancelled { background: #f1f1f1; color: #888; text-decoration: line-through; }
+.pill.st-lead { background: var(--blue-soft); color: var(--blue); } .pill.st-testdrive { background: #efe7fb; color: #5b34a0; } .pill.st-consult { background: var(--amber-soft); color: var(--amber); }
+.pill.st-ordered { background: var(--brand-soft); color: #a3134c; } .pill.st-delivered { background: var(--green-soft); color: var(--green); } .pill.st-lost { background: #f1f1f1; color: #666; }
+.amber { color: var(--amber); } .pill.red { background: var(--red-soft); color: var(--red); }
 .pill.brand { background: var(--brand-soft); color: var(--brand); }
 .empty { text-align: center; color: var(--muted); padding: 26px 10px; }
 .empty b { display: block; color: var(--ink); font-size: 16px; margin-bottom: 4px; }

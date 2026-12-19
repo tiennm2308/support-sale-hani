@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.5.0 (2026-12-19)
+- Rebuilt for a car sales advisor instead of an online shop: Pipeline (lead → test drive → consultation / quote →
+  ordered → delivered / lost) replaces orders; Car models & reference prices (official source + date checked) replace
+  products and stock; Today shows monthly deliveries vs goal, test drives in 7 days, customers to contact, upcoming
+  deliveries and stalled deals; message templates are Japanese keigo (inquiry thanks, test drive, after test drive,
+  quote, delivery date, after delivery); daily email lists test drives and deliveries. Data format 2; format 1 data
+  is migrated on load (customers kept, orders → deals, products → models; stock and cost dropped).
 - Profile (Hồ sơ): role & company, start date, products, customer language, sales process, KPI, goals, tone,
   learning needs; filled by hand or by a short interview; sent with every question.
 - Assistant reworked for a new sales advisor: mentor mode for the first ~6 months (daily 5-minute lesson,

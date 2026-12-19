@@ -10,12 +10,12 @@
   let S = null;               // business data, only in memory after login
   const CHAT_MODE = 'ssh.chatmode.v1';  // only the chosen speed is kept in the browser
   const MODES = [
-    ['instant', 'Instant', 'Trả lời ngay từ dữ liệu shop, không tìm web'],
+    ['instant', 'Instant', 'Trả lời ngay từ dữ liệu của bạn, không tìm web'],
     ['normal', 'Normal', 'Cân bằng; tìm web khi cần, có nguồn tham khảo'],
     ['deep', 'Deep thinking', 'Suy nghĩ kỹ, phân tích sâu; chậm hơn'],
   ];
   const savedMode = () => { try { const m = localStorage.getItem(CHAT_MODE); return MODES.some((x) => x[0] === m) ? m : 'normal'; } catch (e) { return 'normal'; } };
-  const UI = { tab: 'chat', chat: [], chatLoaded: false, remember: false, memory: [], profile: {}, profileFields: [], styles: 0, memFilter: 'active', chatDraft: '', chatBusy: false, chatUsage: '', chatMode: savedMode(), orderFilter: 'open', search: '', quote: [], quoteCustomer: '' };
+  const UI = { tab: 'chat', chat: [], chatLoaded: false, remember: false, memory: [], profile: {}, profileFields: [], styles: 0, memFilter: 'active', chatDraft: '', chatBusy: false, chatUsage: '', chatMode: savedMode(), dealFilter: 'open', search: '', msgCustomer: '', msgDeal: '', msgTpl: '' };
   const SYNC = { version: 0, dirty: false, saving: false, error: '', savedAt: '', timer: 0 };
 
   function persist(next, message) {
@@ -108,8 +108,9 @@
   const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   const fmtDate = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
   const customer = (id) => S.customers.find((c) => c.id === id);
-  const product = (id) => S.products.find((p) => p.id === id);
-  const statusPill = (st) => `<span class="pill ${st}">${esc(L.STATUS_LABEL[st])}</span>`;
+  const model = (id) => S.models.find((p) => p.id === id);
+  const stagePill = (st) => `<span class="pill st-${st}">${esc(L.STAGE_LABEL[st])}</span>`;
+  const dealModel = (x) => [x.modelName, x.config].filter(Boolean).join(' · ');
   const daysAgo = (iso) => Math.round((Date.parse(today()) - Date.parse(iso)) / 86400000);
 
   let toastTimer;
@@ -134,13 +135,13 @@
 
   /* ---------- navigation ---------- */
   const NAV = [
-    ['chat', 'Trợ lý AI', '✦'], ['today', 'Hôm nay', '◎'], ['orders', 'Đơn hàng', '▤'], ['customers', 'Khách hàng', '☺'],
-    ['products', 'Sản phẩm', '◈'], ['messages', 'Tin nhắn & báo giá', '✉'], ['settings', 'Cài đặt & sao lưu', '⚙'],
+    ['chat', 'Trợ lý AI', '✦'], ['today', 'Hôm nay', '◎'], ['deals', 'Pipeline', '▤'], ['customers', 'Khách hàng', '☺'],
+    ['models', 'Mẫu xe & giá', '◈'], ['messages', 'Tin nhắn mẫu', '✉'], ['settings', 'Cài đặt & sao lưu', '⚙'],
   ];
-  const SHORT = { chat: 'Trợ lý', today: 'Hôm nay', orders: 'Đơn', customers: 'Khách', products: 'Hàng' };
+  const SHORT = { chat: 'Trợ lý', today: 'Hôm nay', deals: 'Pipeline', customers: 'Khách', models: 'Mẫu xe' };
   function navHtml(short) {
     const d = L.dashboard(S, today());
-    const counts = { today: d.followUps.length, orders: d.open };
+    const counts = { today: d.followUps.length + d.testDrivesSoon.filter((x) => x.testDriveDate === today()).length, deals: d.open };
     const more = short && !SHORT[UI.tab];
     return NAV.filter((n) => !short || SHORT[n[0]]).map(([id, label, ico]) => `
       <button class="nav-btn ${UI.tab === id ? 'active' : ''}" data-act="tab:${id}" ${UI.tab === id ? 'aria-current="page"' : ''}>
@@ -247,7 +248,7 @@
     const x = session();
     if (SYNC.dirty) await saveNow();
     if (x) { try { await api('logout', { token: x.token }); } catch (e) { /* session is dropped locally anyway */ } }
-    setSession(null); S = null; SYNC.dirty = false; UI.quote = []; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
+    setSession(null); S = null; SYNC.dirty = false; UI.msgCustomer = ''; UI.chat = []; UI.chatLoaded = false; UI.chatDraft = '';
     if (window.google && google.accounts) google.accounts.id.disableAutoSelect();
     $('#main').innerHTML = ''; LOGIN.error = ''; LOGIN.step = 'google';
     showLogin();
@@ -304,7 +305,7 @@
     try { const r = await api(op, Object.assign({ token: session().token }, body)); setMemState(r); if (msg) toast(msg); return r; }
     catch (e) { if (e.code === 'AUTH_REQUIRED') authExpired(); else toast(e.message); return null; }
   }
-  const TYPES = [['khach', 'Khách'], ['viec', 'Việc / lịch hẹn'], ['muctieu', 'Mục tiêu'], ['sothich', 'Sở thích của bạn'], ['quytac', 'Quy tắc shop'], ['khac', 'Khác']];
+  const TYPES = [['khach', 'Khách'], ['viec', 'Việc / lịch hẹn'], ['muctieu', 'Mục tiêu'], ['sothich', 'Sở thích của bạn'], ['quytac', 'Quy tắc công việc'], ['khac', 'Khác']];
   const TYPE_ICO = { khach: '👤', viec: '⏰', muctieu: '🎯', sothich: '💡', quytac: '📏', khac: '📝' };
   const memById = (id) => UI.memory.find((m) => m.id === id);
   function memRow(m) {
@@ -352,9 +353,9 @@
   function profileModal() {
     const fields = UI.profileFields.length ? UI.profileFields : [];
     openModal('Hồ sơ', `<p class="sub">Trợ lý luôn dùng hồ sơ này khi trả lời: chính sách, giọng văn, mục tiêu. Bỏ trống mục chưa có. Có thể nhờ trợ lý phỏng vấn để điền giúp.</p>
-      <div class="fields">${fields.map((f) => field(f.label, f.key === 'goalRevenue'
+      <div class="fields">${fields.map((f) => field(f.label, f.key === 'goalUnits'
         ? input('pf_' + f.key, UI.profile[f.key] || '', 'type="number" min="0" inputmode="numeric"')
-        : `<textarea name="pf_${f.key}" maxlength="${f.max}" rows="2">${esc(UI.profile[f.key] || '')}</textarea>`, f.key !== 'goalRevenue' && f.key !== 'hours' && f.key !== 'channels')).join('')}</div>`,
+        : `<textarea name="pf_${f.key}" maxlength="${f.max}" rows="2">${esc(UI.profile[f.key] || '')}</textarea>`, f.key !== 'goalUnits' && f.key !== 'hours' && f.key !== 'channels' && f.key !== 'startDate')).join('')}</div>`,
     `<button type="button" class="btn left" data-act="profile-interview">Phỏng vấn giúp mình</button><button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`, () => {
       const profile = {}; fields.forEach((f) => { profile[f.key] = val('pf_' + f.key); });
       memApi('profileSave', { profile }, 'Đã lưu hồ sơ').then((r) => { if (r) { closeModal(); render(); } });
@@ -379,12 +380,12 @@
     b.soon.forEach((m) => rows.push(`<li><span><b>${esc(fmtDate(m.due))}</b> ${esc(m.text)}</span></li>`));
     const facts = [
       b.followUps.length && `<button class="chip" data-act="tab:customers">👤 ${b.followUps.length} khách cần chăm sóc</button>`,
-      b.unpaidOrders && `<button class="chip" data-act="tab:orders">💸 ${b.unpaidOrders} đơn còn nợ ${esc(money(b.unpaid))}</button>`,
-      b.lowStock.length && `<button class="chip" data-act="tab:products">📦 ${b.lowStock.length} hàng sắp hết</button>`,
-      b.stale && `<button class="chip" data-act="tab:orders">⏳ ${b.stale} đơn mở quá 3 ngày</button>`,
+      b.testDrivesToday && `<button class="chip" data-act="tab:today">🚗 ${b.testDrivesToday} buổi lái thử hôm nay</button>`,
+      b.deliveriesSoon && `<button class="chip" data-act="tab:today">🔑 ${b.deliveriesSoon} xe sắp giao</button>`,
+      b.stale && `<button class="chip" data-act="dfilter:open">⏳ ${b.stale} cơ hội đứng yên > 7 ngày</button>`,
       b.pending && `<button class="chip" data-act="memory-pending">📌 ${b.pending} điều chờ duyệt</button>`,
     ].filter(Boolean);
-    const goal = b.goal ? `<div class="goal"><div class="goal-top"><span>🎯 Mục tiêu tháng: ${esc(money(b.revenue))} / ${esc(money(b.goal))}</span><b class="${b.goalPct >= b.expectedPct ? 'green' : 'amber'}">${b.goalPct}%</b></div>
+    const goal = b.goal ? `<div class="goal"><div class="goal-top"><span>🎯 Mục tiêu tháng: giao ${b.deliveries} / ${b.goal} xe</span><b class="${b.goalPct >= b.expectedPct ? 'green' : 'amber'}">${b.goalPct}%</b></div>
       <div class="bar" role="progressbar" aria-valuenow="${Math.min(100, b.goalPct)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100, b.goalPct)}%"></i><s style="left:${b.expectedPct}%" title="Tiến độ cần đạt hôm nay"></s></div>
       <small class="muted">${b.goalPct >= b.expectedPct ? 'Đang đúng tiến độ' : `Chậm hơn tiến độ (cần khoảng ${b.expectedPct}% vào hôm nay)`}</small></div>` : '';
     const empty = !rows.length && !facts.length && !goal;
@@ -427,7 +428,7 @@
       </div>`).join('');
     const intro = `<div class="chat-intro"><b>Chào bạn 👋 Mình là Hani Assistant: thư ký ảo, Sales Supervisor (giám sát bán hàng) và Sales Consultant (tư vấn bán hàng), kèm cặp bạn trong công việc bán hàng.</b>
       <p>${UI.remember ? 'Mình ghi nhớ những gì bạn kể (khách quen, lịch hẹn, mục tiêu, việc cần làm…) để nhắc và tư vấn về sau; xem hoặc xoá ở nút “Bộ nhớ”.' : 'Tài khoản này chỉ được hỏi đáp, mình không lưu và không ghi nhớ gì.'}
-      Mình đọc sản phẩm, giá, tồn kho, đơn và mẫu tin nhắn của shop (không gửi số điện thoại hay địa chỉ khách); câu trả lời luôn ghi nguồn.</p>
+      Mình đọc pipeline, khách, mẫu xe & giá bạn đã nhập và mẫu tin nhắn (không gửi số điện thoại, email/LINE hay ghi chú của khách); câu trả lời luôn ghi nguồn.</p>
       <div class="chips">${CHAT_SUGGEST.map((q, i) => `<button class="chip" data-act="chat-suggest:${i}">${esc(q)}</button>`).join('')}</div></div>`;
     return `
       <div class="page-head"><div><h1>Trợ lý AI</h1><p>Thư ký ảo · Mentor · Sales Supervisor · Sales Consultant</p></div>
@@ -454,118 +455,123 @@
   PAGES.today = function () {
     const t = today(), d = L.dashboard(S, t);
     const m = meta();
-    const backupOld = (S.orders.length || S.customers.length) && (!m.lastBackup || daysAgo(m.lastBackup) > 7);
-    const growth = d.prevRevenue ? Math.round((d.revenue - d.prevRevenue) / d.prevRevenue * 100) : null;
-    const empty = !S.products.length && !S.customers.length && !S.orders.length;
-    const orderRow = (o, extra) => {
-      const c = customer(o.customerId), tt = L.orderTotals(o);
-      return `<li><div class="grow"><b>${esc(o.code)} · ${esc(c ? c.name : 'Khách lẻ')}</b><small>${fmtDate(o.date)} · ${money(tt.total)}${extra ? ' · ' + extra(o, tt) : ''}</small></div>${statusPill(o.status)}<button class="btn small" data-act="order:${o.id}">Mở</button></li>`;
+    const backupOld = (S.deals.length || S.customers.length) && (!m.lastBackup || daysAgo(m.lastBackup) > 7);
+    const empty = !S.models.length && !S.customers.length && !S.deals.length;
+    const goal = Number(UI.profile.goalUnits) || 0;
+    const dealRow = (x, extra) => {
+      const c = customer(x.customerId);
+      return `<li><div class="grow"><b>${esc(c ? c.name : 'Khách chưa ghi')}</b><small>${esc(dealModel(x) || 'Chưa chọn mẫu xe')}${extra ? ' · ' + extra : ''}</small></div>${stagePill(x.stage)}<button class="btn small" data-act="deal:${x.id}">Mở</button></li>`;
     };
+    const total = L.OPEN.reduce((s, st) => s + d.stageCounts[st], 0) || 1;
     return `
-      <div class="page-head"><div><h1>Chào ${esc(S.settings.shopName)} 👋</h1><p>${new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long' })} · việc cần làm hôm nay</p></div>
-        <div class="actions"><button class="btn" data-act="new-customer">+ Khách</button><button class="btn primary" data-act="new-order">+ Tạo đơn</button></div></div>
-      ${empty ? `<div class="card"><div class="empty"><b>Bắt đầu thôi!</b>Thêm sản phẩm và khách hàng đầu tiên, hoặc dùng dữ liệu mẫu để xem thử.<br><br>
-        <button class="btn" data-act="tab:products">Thêm sản phẩm</button> <button class="btn" data-act="sample">Dùng dữ liệu mẫu</button></div></div>` : ''}
-      ${backupOld ? `<div class="notice">Đã lâu chưa sao lưu dữ liệu. <button class="btn small" data-act="backup">Tải file sao lưu</button></div>` : ''}
+      <div class="page-head"><div><h1>Chào ${esc(S.settings.displayName || 'bạn')} 👋</h1><p>${new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long' })} · việc cần làm hôm nay</p></div>
+        <div class="actions"><button class="btn" data-act="new-customer">+ Khách</button><button class="btn primary" data-act="new-deal">+ Cơ hội bán</button></div></div>
+      ${empty ? `<div class="card"><div class="empty"><b>Bắt đầu thôi!</b>Thêm mẫu xe đang bán và khách đầu tiên, hoặc dùng dữ liệu mẫu để xem thử.<br><br>
+        <button class="btn" data-act="tab:models">Thêm mẫu xe</button> <button class="btn" data-act="sample">Dùng dữ liệu mẫu</button></div></div>` : ''}
+      ${backupOld ? `<div class="notice">Đã lâu chưa tải file sao lưu. <button class="btn small" data-act="backup">Tải file sao lưu</button></div>` : ''}
       <div class="grid stats">
-        <div class="stat accent"><span>Doanh thu tháng này</span><b>${money(d.revenue)}</b><small>${d.doneOrders} đơn hoàn tất${growth !== null ? ` · ${growth >= 0 ? '+' : ''}${growth}% so với tháng trước` : ''}</small></div>
-        <div class="stat"><span>Lợi nhuận gộp</span><b>${money(d.profit)}</b><small>${d.revenue ? Math.round(d.profit / d.revenue * 100) + '% biên lợi nhuận' : 'Doanh thu − giá vốn'}</small></div>
-        <div class="stat"><span>Đơn đang xử lý</span><b>${d.open}</b><small>Giá trị ${money(d.pipeline)}</small></div>
-        <div class="stat"><span>Khách còn nợ</span><b class="${d.unpaid ? 'red' : ''}">${money(d.unpaid)}</b><small>${d.unpaidOrders.length} đơn chưa thu đủ</small></div>
+        <div class="stat accent"><span>Giao xe tháng này</span><b>${d.deliveries}${goal ? ` / ${goal}` : ''}</b><small>${goal ? Math.floor(d.deliveries * 100 / goal) + '% mục tiêu · ' : ''}tháng trước ${d.prevDeliveries}</small></div>
+        <div class="stat"><span>Đơn đặt xe</span><b>${d.orders}</b><small>Đặt trong tháng</small></div>
+        <div class="stat"><span>Lái thử</span><b>${d.testDrives}</b><small>Đã diễn ra trong tháng</small></div>
+        <div class="stat"><span>Khách mới</span><b>${d.newLeads}</b><small>${d.open} cơ hội đang mở</small></div>
       </div>
       <div class="grid two">
-        <section class="card"><h2>Cần chăm sóc hôm nay</h2><p class="sub">Khách đến hẹn nhắn lại. Bấm “Nhắn” để lấy tin mẫu, “Xong” để hẹn lần sau.</p>
-          ${d.followUps.length ? `<ul class="list">${d.followUps.map((c) => `<li><div class="grow"><b>${esc(c.name)}</b><small>${esc(c.channel)}${c.handle ? ' · ' + esc(c.handle) : ''} · hẹn ${fmtDate(c.nextFollowUp)}${c.nextFollowUp < t ? ' <span class="pill red">trễ ' + daysAgo(c.nextFollowUp) + ' ngày</span>' : ''}</small></div>
-            <button class="btn small" data-act="msg-customer:${c.id}">Nhắn</button><button class="btn small" data-act="followed:${c.id}">Xong</button></li>`).join('')}</ul>`
+        <section class="card"><h2>Lịch lái thử 7 ngày tới</h2><p class="sub">Nhớ xác nhận lịch và nhắc khách mang bằng lái</p>
+          ${d.testDrivesSoon.length ? `<ul class="list">${d.testDrivesSoon.map((x) => dealRow(x, `<b class="${x.testDriveDate === t ? 'amber' : ''}">${x.testDriveDate === t ? 'Hôm nay' : fmtDate(x.testDriveDate)}</b>`)).join('')}</ul>` : '<div class="empty">Chưa có lịch lái thử.</div>'}
+        </section>
+        <section class="card"><h2>Khách cần liên hệ lại</h2><p class="sub">Đến hẹn gọi / nhắn. “Nhắn” lấy tin mẫu, “Xong” hẹn lần sau sau ${S.settings.followUpDays} ngày.</p>
+          ${d.followUps.length ? `<ul class="list">${d.followUps.map((c) => { const st = L.customerStats(S, c.id); return `<li><div class="grow"><b>${esc(c.name)}</b><small>${esc(c.channel)}${st.openStage ? ' · ' + esc(L.STAGE_LABEL[st.openStage]) : ''} · hẹn ${fmtDate(c.nextFollowUp)}${c.nextFollowUp < t ? ' <span class="pill red">trễ ' + daysAgo(c.nextFollowUp) + ' ngày</span>' : ''}</small></div>
+            <button class="btn small" data-act="msg-customer:${c.id}">Nhắn</button><button class="btn small" data-act="followed:${c.id}">Xong</button></li>`; }).join('')}</ul>`
             : '<div class="empty">Không có khách nào đến hẹn. 🎉</div>'}
         </section>
-        <section class="card"><h2>Đơn cần đẩy</h2><p class="sub">Đơn chưa xong quá 3 ngày và đơn chưa thu đủ tiền</p>
-          ${d.stale.length || d.unpaidOrders.length ? `<ul class="list">${d.stale.map((o) => orderRow(o, () => `<span class="red">${daysAgo(o.date)} ngày</span>`)).join('')}
-            ${d.unpaidOrders.filter((o) => !d.stale.includes(o)).map((o) => orderRow(o, (x, tt) => `<span class="red">còn ${money(tt.due)}</span>`)).join('')}</ul>`
-            : '<div class="empty">Mọi đơn đều đúng tiến độ.</div>'}
+        <section class="card"><h2>Giao xe sắp tới</h2><p class="sub">Đơn đã đặt, giao trong 14 ngày (hoặc đã qua ngày dự kiến)</p>
+          ${d.deliveriesSoon.length ? `<ul class="list">${d.deliveriesSoon.map((x) => dealRow(x, `<span class="${x.deliveryDate < t ? 'red' : ''}">giao ${fmtDate(x.deliveryDate)}</span>`)).join('')}</ul>` : '<div class="empty">Chưa có lịch giao xe gần.</div>'}
         </section>
-        <section class="card"><h2>Bán chạy tháng này</h2><p class="sub">Theo doanh thu, tính cả đơn chưa hoàn tất</p>
-          ${d.top.length ? `<ul class="list">${d.top.map((p) => `<li><div class="grow"><b>${esc(p.name)}</b><div class="bar"><i style="width:${Math.round(p.revenue / d.top[0].revenue * 100)}%"></i></div></div><span class="num">${p.qty} sp · ${money(p.revenue)}</span></li>`).join('')}</ul>`
-            : '<div class="empty">Chưa có đơn trong tháng.</div>'}
+        <section class="card"><h2>Cơ hội đứng yên</h2><p class="sub">Chưa cập nhật hơn 7 ngày: gọi lại hoặc đóng lại cho gọn</p>
+          ${d.stale.length ? `<ul class="list">${d.stale.map((x) => dealRow(x, `<span class="red">${daysAgo(x.updatedAt || x.createdAt)} ngày</span>`)).join('')}</ul>` : '<div class="empty">Mọi cơ hội đều đang được chăm sóc.</div>'}
         </section>
-        <section class="card"><h2>Sắp hết hàng</h2><p class="sub">Còn ≤ ${S.settings.lowStock} sau khi trừ hàng đang giữ cho đơn</p>
-          ${d.lowStock.length ? `<ul class="list">${d.lowStock.map((p) => { const free = p.stock - L.reservedQty(S, p.id); return `<li><div class="grow"><b>${esc(p.name)}</b><small>Tồn ${p.stock} · đang giữ ${L.reservedQty(S, p.id)}</small></div><span class="pill ${free <= 0 ? 'red' : 'confirmed'}">còn ${free}</span><button class="btn small" data-act="product:${p.id}">Sửa</button></li>`; }).join('')}</ul>`
-            : '<div class="empty">Kho ổn.</div>'}
+        <section class="card"><h2>Pipeline</h2><p class="sub">Cơ hội đang mở theo giai đoạn</p>
+          <ul class="list">${L.OPEN.map((st) => `<li><div class="grow"><b>${esc(L.STAGE_LABEL[st])}</b><div class="bar"><i style="width:${Math.round(d.stageCounts[st] / total * 100)}%"></i></div></div><button class="btn small ghost" data-act="dfilter:${st}">${d.stageCounts[st]}</button></li>`).join('')}</ul>
+        </section>
+        <section class="card"><h2>Mẫu xe được đặt tháng này</h2><p class="sub">Theo ngày đặt</p>
+          ${d.mix.length ? `<ul class="list">${d.mix.map((x) => `<li><div class="grow"><b>${esc(x.name)}</b><div class="bar"><i style="width:${Math.round(x.n / d.mix[0].n * 100)}%"></i></div></div><span class="num">${x.n} xe</span></li>`).join('')}</ul>` : '<div class="empty">Chưa có đơn đặt trong tháng.</div>'}
         </section>
       </div>`;
   };
 
-  PAGES.orders = function () {
+  PAGES.deals = function () {
     const q = UI.search.toLowerCase();
-    const filters = [['open', 'Đang xử lý'], ['new', 'Mới'], ['confirmed', 'Đã chốt'], ['shipping', 'Đang giao'], ['done', 'Hoàn tất'], ['cancelled', 'Đã huỷ'], ['all', 'Tất cả']];
-    const list = S.orders.filter((o) => UI.orderFilter === 'all' || (UI.orderFilter === 'open' ? L.OPEN.includes(o.status) : o.status === UI.orderFilter))
-      .filter((o) => { const c = customer(o.customerId); return !q || [o.code, c && c.name, c && c.phone, o.items.map((i) => i.name).join(' ')].join(' ').toLowerCase().includes(q); })
-      .sort((a, b) => b.date.localeCompare(a.date) || b.code.localeCompare(a.code));
+    const filters = [['open', 'Đang mở'], ...L.STAGES.map((st) => [st, L.STAGE_LABEL[st]]), ['all', 'Tất cả']];
+    const list = S.deals.filter((x) => UI.dealFilter === 'all' || (UI.dealFilter === 'open' ? L.OPEN.includes(x.stage) : x.stage === UI.dealFilter))
+      .filter((x) => { const c = customer(x.customerId); return !q || [x.code, c && c.name, x.modelName, x.config].join(' ').toLowerCase().includes(q); })
+      .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '') || b.code.localeCompare(a.code));
     return `
-      <div class="page-head"><div><h1>Đơn hàng</h1><p>${S.orders.length} đơn · bấm vào đơn để đổi trạng thái, lấy tin nhắn xác nhận</p></div>
-        <div class="actions"><button class="btn" data-act="csv">Xuất CSV</button><button class="btn primary" data-act="new-order">+ Tạo đơn</button></div></div>
-      <div class="toolbar"><input type="search" id="search" placeholder="Tìm mã đơn, tên khách, SĐT, sản phẩm…" value="${esc(UI.search)}" aria-label="Tìm đơn">
-        <div class="chips" role="group" aria-label="Lọc trạng thái">${filters.map(([k, v]) => `<button class="chip ${UI.orderFilter === k ? 'active' : ''}" data-act="ofilter:${k}">${v}</button>`).join('')}</div></div>
-      <div class="card">${list.length ? `<div class="table-wrap"><table><thead><tr><th>Mã</th><th>Ngày</th><th>Khách</th><th class="hide-sm">Sản phẩm</th><th class="num">Tổng</th><th class="num hide-sm">Còn thu</th><th>Trạng thái</th></tr></thead><tbody>
-        ${list.map((o) => { const c = customer(o.customerId), t = L.orderTotals(o); return `<tr class="click" data-act="order:${o.id}" tabindex="0"><td><b>${esc(o.code)}</b></td><td>${fmtDate(o.date)}</td><td>${esc(c ? c.name : 'Khách lẻ')}</td>
-          <td class="hide-sm muted">${esc(o.items.map((i) => i.name + ' x' + i.qty).join(', '))}</td><td class="num">${money(t.total)}</td><td class="num hide-sm ${t.due ? 'red' : 'muted'}">${t.due ? money(t.due) : '—'}</td><td>${statusPill(o.status)}</td></tr>`; }).join('')}
-        </tbody></table></div>` : '<div class="empty"><b>Không có đơn</b>Thử bộ lọc khác hoặc tạo đơn mới.</div>'}</div>`;
+      <div class="page-head"><div><h1>Pipeline</h1><p>${S.deals.length} cơ hội · bấm để đổi giai đoạn, ghi ngày lái thử / đặt / giao và lấy tin nhắn</p></div>
+        <div class="actions"><button class="btn" data-act="csv">Xuất CSV</button><button class="btn primary" data-act="new-deal">+ Cơ hội bán</button></div></div>
+      <div class="toolbar"><input type="search" id="search" placeholder="Tìm mã, tên khách, mẫu xe…" value="${esc(UI.search)}" aria-label="Tìm cơ hội">
+        <div class="chips" role="group" aria-label="Lọc giai đoạn">${filters.map(([k, v]) => `<button class="chip ${UI.dealFilter === k ? 'active' : ''}" data-act="dfilter:${k}">${esc(v)}</button>`).join('')}</div></div>
+      <div class="card">${list.length ? `<div class="table-wrap"><table><thead><tr><th>Khách</th><th class="hide-sm">Mẫu xe</th><th>Giai đoạn</th><th class="hide-sm">Lái thử</th><th class="hide-sm">Đặt</th><th>Giao</th><th class="num hide-sm">Giá</th></tr></thead><tbody>
+        ${list.map((x) => { const c = customer(x.customerId); return `<tr class="click" data-act="deal:${x.id}" tabindex="0"><td><b>${esc(c ? c.name : 'Khách chưa ghi')}</b><br><small class="muted">${esc(x.code)}</small></td>
+          <td class="hide-sm">${esc(dealModel(x) || '—')}</td><td>${stagePill(x.stage)}</td><td class="hide-sm">${fmtDate(x.testDriveDate)}</td><td class="hide-sm">${fmtDate(x.orderDate)}</td>
+          <td>${fmtDate(x.deliveryDate)}</td><td class="num hide-sm">${x.price ? money(x.price) : '—'}</td></tr>`; }).join('')}
+        </tbody></table></div>` : '<div class="empty"><b>Không có cơ hội</b>Thử bộ lọc khác hoặc thêm cơ hội bán mới.</div>'}</div>`;
   };
 
   PAGES.customers = function () {
     const q = UI.search.toLowerCase();
     const list = S.customers.filter((c) => !q || [c.name, c.phone, c.handle, c.tags, c.channel].join(' ').toLowerCase().includes(q))
       .map((c) => Object.assign({ stats: L.customerStats(S, c.id) }, c))
-      .sort((a, b) => b.stats.spent - a.stats.spent || a.name.localeCompare(b.name));
+      .sort((a, b) => (a.nextFollowUp || '9999').localeCompare(b.nextFollowUp || '9999') || a.name.localeCompare(b.name));
     return `
-      <div class="page-head"><div><h1>Khách hàng</h1><p>${S.customers.length} khách · xếp theo tổng mua</p></div>
+      <div class="page-head"><div><h1>Khách hàng</h1><p>${S.customers.length} khách · xếp theo ngày cần liên hệ</p></div>
         <div class="actions"><button class="btn primary" data-act="new-customer">+ Thêm khách</button></div></div>
-      <div class="toolbar"><input type="search" id="search" placeholder="Tìm tên, SĐT, nick, tag…" value="${esc(UI.search)}" aria-label="Tìm khách"></div>
+      <div class="toolbar"><input type="search" id="search" placeholder="Tìm tên, SĐT, LINE/email, nhãn…" value="${esc(UI.search)}" aria-label="Tìm khách"></div>
       ${list.length ? `<div class="cards">${list.map((c) => `
         <button class="card item-card" data-act="customer:${c.id}">
-          <div class="row"><h3>${esc(c.name)}</h3>${c.tags ? `<span class="pill brand">${esc(c.tags)}</span>` : ''}</div>
-          <small class="muted">${esc(c.channel)}${c.phone ? ' · ' + esc(c.phone) : ''}${c.handle ? ' · ' + esc(c.handle) : ''}</small>
-          <div class="row"><span>${c.stats.orders} đơn · <b>${money(c.stats.spent)}</b></span>${c.stats.open ? `<span class="pill confirmed">${c.stats.open} đang xử lý</span>` : ''}</div>
-          <small class="${c.nextFollowUp && c.nextFollowUp <= today() ? 'red' : 'muted'}">${c.nextFollowUp ? 'Hẹn chăm sóc: ' + fmtDate(c.nextFollowUp) : 'Chưa hẹn chăm sóc'}${c.stats.lastOrder ? ' · mua gần nhất ' + fmtDate(c.stats.lastOrder) : ''}</small>
-        </button>`).join('')}</div>` : '<div class="card"><div class="empty"><b>Chưa có khách</b>Thêm khách để theo dõi đơn và lịch chăm sóc.</div></div>'}`;
+          <div class="row"><h3>${esc(c.name)}</h3>${c.stats.openStage ? stagePill(c.stats.openStage) : c.stats.delivered ? `<span class="pill done">Đã giao ${c.stats.delivered} xe</span>` : ''}</div>
+          <small class="muted">${esc(c.channel)}${c.tags ? ' · ' + esc(c.tags) : ''}</small>
+          <small class="${c.nextFollowUp && c.nextFollowUp <= today() ? 'red' : 'muted'}">${c.nextFollowUp ? 'Hẹn liên hệ: ' + fmtDate(c.nextFollowUp) : 'Chưa hẹn liên hệ'}${c.stats.lastActivity ? ' · cập nhật ' + fmtDate(c.stats.lastActivity) : ''}</small>
+        </button>`).join('')}</div>` : '<div class="card"><div class="empty"><b>Chưa có khách</b>Thêm khách để theo dõi lái thử, đặt xe và lịch liên hệ.</div></div>'}`;
   };
 
-  PAGES.products = function () {
-    const q = UI.search.toLowerCase();
-    const list = S.products.filter((p) => !q || [p.name, p.sku, p.category].join(' ').toLowerCase().includes(q))
-      .sort((a, b) => (b.active - a.active) || a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+  PAGES.models = function () {
+    const q = UI.search.toLowerCase(), t = today();
+    const list = S.models.filter((p) => !q || [p.name, p.trim, p.note].join(' ').toLowerCase().includes(q))
+      .sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name) || a.trim.localeCompare(b.trim));
+    const old = (p) => !p.checkedAt || p.checkedAt < L.addDays(t, -30);
     return `
-      <div class="page-head"><div><h1>Sản phẩm</h1><p>${S.products.filter((p) => p.active).length} đang bán · giá vốn chỉ hiện ở đây, không đưa vào tin nhắn</p></div>
-        <div class="actions"><button class="btn primary" data-act="new-product">+ Thêm sản phẩm</button></div></div>
-      <div class="toolbar"><input type="search" id="search" placeholder="Tìm tên, mã, nhóm…" value="${esc(UI.search)}" aria-label="Tìm sản phẩm"></div>
-      <div class="card">${list.length ? `<div class="table-wrap"><table><thead><tr><th>Sản phẩm</th><th class="hide-sm">Nhóm</th><th class="num">Giá bán</th><th class="num hide-sm">Giá vốn</th><th class="num hide-sm">Lãi/sp</th><th class="num">Tồn</th><th class="num hide-sm">Đang giữ</th></tr></thead><tbody>
-        ${list.map((p) => { const r = L.reservedQty(S, p.id), free = p.stock - r; return `<tr class="click" data-act="product:${p.id}" tabindex="0"><td><b>${esc(p.name)}</b>${p.active ? '' : ' <span class="pill">ngừng bán</span>'}<br><small class="muted">${esc(p.sku)}</small></td><td class="hide-sm">${esc(p.category)}</td>
-          <td class="num">${money(p.price)}</td><td class="num hide-sm muted">${money(p.cost)}</td><td class="num hide-sm green">${money(p.price - p.cost)}</td>
-          <td class="num ${free <= S.settings.lowStock ? 'red' : ''}">${p.stock}</td><td class="num hide-sm muted">${r || '—'}</td></tr>`; }).join('')}
-        </tbody></table></div>` : '<div class="empty"><b>Chưa có sản phẩm</b>Thêm sản phẩm để tạo đơn và báo giá nhanh.</div>'}</div>`;
+      <div class="page-head"><div><h1>Mẫu xe & giá</h1><p>Giá tham khảo bạn tự nhập từ nguồn chính thức. Giá và trợ cấp hay thay đổi: ghi nguồn và ngày kiểm tra.</p></div>
+        <div class="actions"><button class="btn primary" data-act="new-model">+ Thêm mẫu xe</button></div></div>
+      <div class="toolbar"><input type="search" id="search" placeholder="Tìm mẫu xe, cấu hình…" value="${esc(UI.search)}" aria-label="Tìm mẫu xe"></div>
+      <div class="card">${list.length ? `<div class="table-wrap"><table><thead><tr><th>Mẫu xe</th><th>Cấu hình</th><th class="num">Giá tham khảo</th><th class="hide-sm">Kiểm tra</th></tr></thead><tbody>
+        ${list.map((p) => `<tr class="click" data-act="model:${p.id}" tabindex="0"><td><b>${esc(p.name)}</b>${p.active ? '' : ' <span class="pill">ngừng bán</span>'}${p.note ? `<br><small class="muted">${esc(p.note.slice(0, 60))}</small>` : ''}</td>
+          <td>${esc(p.trim || '—')}</td><td class="num">${p.price ? money(p.price) : '—'}</td>
+          <td class="hide-sm ${old(p) ? 'amber' : 'muted'}">${p.checkedAt ? fmtDate(p.checkedAt) : 'chưa kiểm tra'}${old(p) ? ' · nên kiểm tra lại' : ''}</td></tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty"><b>Chưa có mẫu xe</b>Thêm các mẫu / cấu hình bạn đang bán để tạo cơ hội và báo giá nhanh.</div>'}</div>`;
   };
 
   PAGES.messages = function () {
-    const items = UI.quote.filter((x) => product(x.productId)).map((x) => { const p = product(x.productId); return { productId: p.id, name: p.name, qty: x.qty, price: p.price, cost: 0 }; });
-    const c = customer(UI.quoteCustomer);
-    const quoteTpl = S.templates.find((t) => t.id === 't-quote') || { body: '{san_pham}\nTổng: {tong}' };
-    const text = items.length ? L.fillTemplate(quoteTpl.body, L.templateContext(S, { customer: c, items })) : '';
-    const active = S.products.filter((p) => p.active);
+    const c = customer(UI.msgCustomer);
+    const deals = c ? S.deals.filter((x) => x.customerId === c.id) : [];
+    const deal = deals.find((x) => x.id === UI.msgDeal) || deals.slice().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0];
+    const tpl = S.templates.find((x) => x.id === UI.msgTpl) || S.templates[0];
+    const text = tpl ? L.fillTemplate(tpl.body, L.templateContext(S, { customer: c, deal })) : '';
     return `
-      <div class="page-head"><div><h1>Tin nhắn & báo giá</h1><p>Soạn sẵn câu trả lời, sao chép một chạm để dán vào Zalo / Messenger / Instagram</p></div>
+      <div class="page-head"><div><h1>Tin nhắn mẫu</h1><p>Soạn sẵn tin cho khách (mặc định tiếng Nhật kính ngữ), sao chép một chạm để dán vào email / LINE / SMS</p></div>
         <div class="actions"><button class="btn primary" data-act="new-template">+ Mẫu tin nhắn</button></div></div>
       <div class="grid two">
-        <section class="card"><h2>Báo giá nhanh</h2><p class="sub">Chọn sản phẩm và số lượng, tin báo giá tự tạo theo mẫu “Báo giá”</p>
-          <div class="fields"><label class="field"><span>Khách (tuỳ chọn)</span><select id="quoteCustomer"><option value="">Khách mới</option>${S.customers.map((x) => `<option value="${esc(x.id)}" ${x.id === UI.quoteCustomer ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-            <label class="field"><span>Thêm sản phẩm</span><select id="quoteAdd"><option value="">Chọn…</option>${active.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ${money(p.price)}</option>`).join('')}</select></label></div>
-          ${UI.quote.length ? `<ul class="list">${UI.quote.map((x, i) => { const p = product(x.productId); return p ? `<li><div class="grow"><b>${esc(p.name)}</b><small>${money(p.price)}</small></div>
-            <input type="number" min="1" max="999" value="${x.qty}" data-quote-qty="${i}" style="width:72px" aria-label="Số lượng ${esc(p.name)}"><button class="btn small ghost" data-act="quote-del:${i}" aria-label="Bỏ">✕</button></li>` : ''; }).join('')}</ul>` : ''}
-          ${text ? `<pre class="message">${esc(text)}</pre><div class="actions" style="margin-top:10px"><button class="btn primary" data-act="copy-quote">Sao chép báo giá</button><button class="btn" data-act="quote-to-order">Tạo đơn từ báo giá</button><button class="btn ghost" data-act="quote-clear">Xoá</button></div>`
-            : '<div class="empty">Chưa chọn sản phẩm.</div>'}
+        <section class="card"><h2>Soạn cho khách</h2><p class="sub">Chọn khách và mẫu: tên, mẫu xe, ngày lái thử / giao xe tự điền. Đọc lại trước khi gửi.</p>
+          <div class="fields">
+            <label class="field"><span>Khách</span><select id="msgCustomer"><option value="">Chọn khách…</option>${S.customers.map((x) => `<option value="${esc(x.id)}" ${x.id === UI.msgCustomer ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+            ${deals.length > 1 ? `<label class="field"><span>Cơ hội</span><select id="msgDeal">${deals.map((x) => `<option value="${esc(x.id)}" ${deal && x.id === deal.id ? 'selected' : ''}>${esc(x.code + ' · ' + (dealModel(x) || '—') + ' · ' + L.STAGE_LABEL[x.stage])}</option>`).join('')}</select></label>` : ''}
+            <label class="field"><span>Mẫu</span><select id="msgTplSel">${S.templates.map((x) => `<option value="${esc(x.id)}" ${tpl && x.id === tpl.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select></label></div>
+          ${text ? `<label class="field"><span>Nội dung (sửa được trước khi chép)</span><textarea id="msgText" rows="10">${esc(text)}</textarea></label>
+            <div class="actions" style="margin-top:10px"><button class="btn primary" data-act="copy-msg">Sao chép</button></div>
+            ${/\{\w+\}/.test(text) ? '<p class="muted small">Còn ô {…} chưa có dữ liệu: chọn khách / cơ hội hoặc sửa tay.</p>' : ''}` : '<div class="empty">Chưa có mẫu tin nhắn.</div>'}
         </section>
-        <section class="card"><h2>Mẫu tin nhắn</h2><p class="sub">Dùng {ten}, {shop}, {san_pham}, {tong}, {ma_don}, {da_tra}, {con_lai}</p>
-          <ul class="list">${S.templates.map((t) => `<li><div class="grow"><b>${esc(t.title)}</b><small>${esc(t.body.slice(0, 80))}${t.body.length > 80 ? '…' : ''}</small></div>
-            <button class="btn small" data-act="copy-template:${t.id}">Chép</button><button class="btn small ghost" data-act="template:${t.id}">Sửa</button></li>`).join('')}</ul>
+        <section class="card"><h2>Mẫu tin nhắn</h2><p class="sub">Dùng {ten} tên khách · {toi} tên bạn · {mau_xe} · {ngay_lai_thu} · {ngay_giao} · {gia} · {ma}</p>
+          <ul class="list">${S.templates.map((x) => `<li><div class="grow"><b>${esc(x.title)}</b><small>${esc(x.body.slice(0, 70))}${x.body.length > 70 ? '…' : ''}</small></div>
+            <button class="btn small ghost" data-act="template:${x.id}">Sửa</button></li>`).join('')}</ul>
         </section>
       </div>`;
   };
@@ -573,21 +579,21 @@
   PAGES.settings = function () {
     const m = meta();
     return `
-      <div class="page-head"><div><h1>Cài đặt & sao lưu</h1><p>Dữ liệu lưu riêng tư trên máy chủ của shop (Google Drive), tự sao lưu mỗi ngày</p></div>
+      <div class="page-head"><div><h1>Cài đặt & sao lưu</h1><p>Dữ liệu lưu riêng tư trên Google Drive của tài khoản chủ, tự sao lưu mỗi ngày</p></div>
         <div class="actions"><button class="btn" data-act="logout">Đăng xuất</button></div></div>
       <div class="grid two">
-        <section class="card"><h2>Cửa hàng</h2><p class="sub">Tên shop dùng trong tin nhắn</p>
+        <section class="card"><h2>Thông tin của bạn</h2><p class="sub">Tên dùng để ký trong tin nhắn gửi khách ({toi})</p>
           <div class="fields">
-            <label class="field"><span>Tên shop</span><input id="setShop" maxlength="60" value="${esc(S.settings.shopName)}"></label>
+            <label class="field"><span>Tên ký trong tin nhắn</span><input id="setName" maxlength="60" placeholder="Ví dụ: 担当 Sample" value="${esc(S.settings.displayName)}"></label>
             <label class="field"><span>Tiền tệ</span><select id="setCurrency">${L.CURRENCIES.map((c) => `<option ${c === S.settings.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-            <label class="field"><span>Hẹn chăm sóc sau (ngày)</span><input id="setFollow" type="number" min="1" max="60" value="${S.settings.followUpDays}"></label>
-            <label class="field"><span>Báo sắp hết khi còn ≤</span><input id="setLow" type="number" min="0" max="999" value="${S.settings.lowStock}"></label>
-            <label class="field"><span>Tiền tố mã đơn</span><input id="setPrefix" maxlength="6" value="${esc(S.settings.orderPrefix)}"></label>
+            <label class="field"><span>Hẹn liên hệ lại sau (ngày)</span><input id="setFollow" type="number" min="1" max="60" value="${S.settings.followUpDays}"></label>
+            <label class="field"><span>Tiền tố mã cơ hội</span><input id="setPrefix" maxlength="6" value="${esc(S.settings.codePrefix)}"></label>
           </div>
           <div class="actions" style="margin-top:12px"><button class="btn primary" data-act="save-settings">Lưu cài đặt</button></div>
+          <p class="muted small">Mục tiêu số xe giao mỗi tháng, chức danh, quy trình… đặt trong 🗂 Hồ sơ ở trang Trợ lý AI.</p>
         </section>
-        <section class="card"><h2>Sao lưu & chuyển máy</h2><p class="sub">Lần sao lưu gần nhất: ${m.lastBackup ? fmtDate(m.lastBackup) : 'chưa có'}</p>
-          <div class="actions"><button class="btn primary" data-act="backup">Tải file sao lưu (.json)</button><button class="btn" data-act="import">Nhập từ file sao lưu</button><button class="btn" data-act="csv">Xuất đơn (CSV/Excel)</button></div>
+        <section class="card"><h2>Sao lưu & chuyển máy</h2><p class="sub">Lần tải file sao lưu gần nhất: ${m.lastBackup ? fmtDate(m.lastBackup) : 'chưa có'}</p>
+          <div class="actions"><button class="btn primary" data-act="backup">Tải file sao lưu (.json)</button><button class="btn" data-act="import">Nhập từ file sao lưu</button><button class="btn" data-act="csv">Xuất pipeline (CSV/Excel)</button></div>
           <p class="muted" style="font-size:13.5px">Đăng nhập ở máy nào cũng thấy cùng dữ liệu. Máy chủ giữ bản sao 14 ngày gần nhất; file tải về để cất riêng thêm. Nhập file sẽ thay toàn bộ dữ liệu hiện tại (có hỏi trước).</p>
           <p class="muted" style="font-size:13.5px">Phiên đăng nhập này hết hạn: <b>${session() ? new Date(session().expiresAt).toLocaleString('vi-VN') : '—'}</b></p>
           <h2 style="margin-top:18px">Dữ liệu mẫu</h2>
@@ -612,39 +618,38 @@
   const input = (name, value, attrs = '') => `<input name="${name}" value="${esc(value)}" ${attrs}>`;
   const saveBtns = (del) => `${del ? `<button type="button" class="btn danger left" data-act="${del}">Xoá</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`;
 
-  function productModal(id) {
-    const p = id ? product(id) : L.cleanProduct({ active: true });
-    openModal(id ? 'Sửa sản phẩm' : 'Thêm sản phẩm', `<div class="fields">
-      ${field('Tên sản phẩm', input('name', p.name, 'required maxlength="120"'), true)}
-      ${field('Mã (SKU)', input('sku', p.sku, 'maxlength="40"'))}${field('Nhóm', input('category', p.category, 'maxlength="60" list="cats"') + `<datalist id="cats">${[...new Set(S.products.map((x) => x.category).filter(Boolean))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
-      ${field('Giá bán', input('price', p.price || '', 'type="number" min="0" inputmode="numeric" required'))}${field('Giá vốn', input('cost', p.cost || '', 'type="number" min="0" inputmode="numeric"'))}
-      ${field('Tồn kho', input('stock', p.stock || 0, 'type="number" inputmode="numeric"'))}${field('Trạng thái', `<select name="active"><option value="1">Đang bán</option><option value="0" ${p.active ? '' : 'selected'}>Ngừng bán</option></select>`)}
-      ${field('Ghi chú (công dụng, size…)', `<textarea name="note" maxlength="1000">${esc(p.note)}</textarea>`, true)}</div>`,
-    saveBtns(id && `del-product:${id}`), () => {
-      const x = L.cleanProduct({ id: id || L.nextId(S, 'p'), name: val('name'), sku: val('sku'), category: val('category'), price: val('price'), cost: val('cost'), stock: val('stock'), note: val('note'), active: val('active') === '1' });
-      if (!x.name) return 'Cần tên sản phẩm';
-      const s = L.clone(S); const i = s.products.findIndex((y) => y.id === x.id);
-      if (i >= 0) s.products[i] = x; else s.products.push(x);
-      s.seq = S.seq; persist(s, 'Đã lưu sản phẩm');
+  function modelModal(id) {
+    const p = id ? model(id) : L.cleanModel({ active: true, checkedAt: today() });
+    openModal(id ? 'Sửa mẫu xe' : 'Thêm mẫu xe', `<div class="fields">
+      ${field('Mẫu xe', input('name', p.name, 'required maxlength="120" list="modelNames"') + `<datalist id="modelNames">${[...new Set(S.models.map((x) => x.name))].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`)}
+      ${field('Cấu hình / phiên bản', input('trim', p.trim, 'maxlength="120"'))}
+      ${field('Giá tham khảo', input('price', p.price || '', 'type="number" min="0" inputmode="numeric"'))}${field('Ngày kiểm tra giá', input('checkedAt', p.checkedAt, 'type="date"'))}
+      ${field('Nguồn chính thức (link hoặc tên tài liệu)', input('source', p.source, 'maxlength="300"'), true)}
+      ${field('Trạng thái', `<select name="active"><option value="1">Đang bán</option><option value="0" ${p.active ? '' : 'selected'}>Ngừng bán</option></select>`)}
+      ${field('Ghi chú (điểm nổi bật, thời gian giao dự kiến…)', `<textarea name="note" maxlength="1000">${esc(p.note)}</textarea>`, true)}</div>`,
+    saveBtns(id && `del-model:${id}`), () => {
+      const x = L.cleanModel({ id: id || L.nextId(S, 'm'), name: val('name'), trim: val('trim'), price: val('price'), checkedAt: val('checkedAt'), source: val('source'), note: val('note'), active: val('active') === '1' });
+      if (!x.name) return 'Cần tên mẫu xe';
+      const s = L.clone(S); const i = s.models.findIndex((y) => y.id === x.id);
+      if (i >= 0) s.models[i] = x; else s.models.push(x);
+      s.seq = S.seq; persist(s, 'Đã lưu mẫu xe');
     });
   }
 
   function customerModal(id) {
-    const c = id ? customer(id) : L.cleanCustomer({ channel: 'Zalo' });
-    const st = id ? L.customerStats(S, id) : null;
-    const orders = id ? S.orders.filter((o) => o.customerId === id).sort((a, b) => b.date.localeCompare(a.date)) : [];
+    const c = id ? customer(id) : L.cleanCustomer({ channel: 'Showroom (walk-in)', nextFollowUp: L.addDays(today(), S.settings.followUpDays) });
+    const deals = id ? S.deals.filter((x) => x.customerId === id).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')) : [];
     openModal(id ? c.name : 'Thêm khách hàng', `<div class="fields">
       ${field('Tên khách', input('name', c.name, 'required maxlength="120"'), true)}
-      ${field('Kênh liên hệ', `<select name="channel">${L.CHANNELS.map((x) => `<option ${x === c.channel ? 'selected' : ''}>${x}</option>`).join('')}</select>`)}${field('Nick / link chat', input('handle', c.handle, 'maxlength="120"'))}
-      ${field('Điện thoại', input('phone', c.phone, 'type="tel" maxlength="40"'))}${field('Tag (VIP, sỉ…)', input('tags', c.tags, 'maxlength="200"'))}
-      ${field('Địa chỉ giao hàng', input('address', c.address, 'maxlength="300"'), true)}
-      ${field('Hẹn chăm sóc', input('nextFollowUp', c.nextFollowUp, 'type="date"'))}
-      ${field('Ghi chú (da, sở thích, lần tư vấn…)', `<textarea name="note" maxlength="2000">${esc(c.note)}</textarea>`, true)}</div>
-      ${st ? `<div class="totals"><div><span>Số đơn</span><b>${st.orders}</b></div><div><span>Đã mua (hoàn tất)</span><b>${money(st.spent)}</b></div><div><span>Mua gần nhất</span><b>${fmtDate(st.lastOrder)}</b></div></div>
-        ${orders.length ? `<ul class="list">${orders.slice(0, 8).map((o) => `<li><div class="grow"><b>${esc(o.code)}</b><small>${fmtDate(o.date)} · ${money(L.orderTotals(o).total)}</small></div>${statusPill(o.status)}<button type="button" class="btn small" data-act="order:${o.id}">Mở</button></li>`).join('')}</ul>` : ''}` : ''}`,
-    `${id ? `<button type="button" class="btn danger left" data-act="del-customer:${id}">Xoá</button><button type="button" class="btn" data-act="msg-customer:${id}">Nhắn tin</button><button type="button" class="btn" data-act="new-order:${id}">Tạo đơn</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`,
+      ${field('Nguồn khách', `<select name="channel">${L.CHANNELS.map((x) => `<option ${x === c.channel ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`)}${field('Email / LINE', input('handle', c.handle, 'maxlength="120"'))}
+      ${field('Điện thoại', input('phone', c.phone, 'type="tel" maxlength="40"'))}${field('Nhãn (gia đình, có xe cũ, doanh nghiệp…)', input('tags', c.tags, 'maxlength="200"'))}
+      ${field('Hẹn liên hệ lại', input('nextFollowUp', c.nextFollowUp, 'type="date"'))}
+      ${field('Ghi chú (nhu cầu, quãng đường, sạc tại nhà, ngân sách…)', `<textarea name="note" maxlength="2000">${esc(c.note)}</textarea>`, true)}</div>
+      <p class="muted small">Điện thoại, Email/LINE và ghi chú chỉ lưu ở đây, không gửi cho trợ lý AI.</p>
+      ${deals.length ? `<ul class="list">${deals.slice(0, 8).map((x) => `<li><div class="grow"><b>${esc(dealModel(x) || x.code)}</b><small>${esc(x.code)}${x.deliveryDate ? ' · giao ' + fmtDate(x.deliveryDate) : x.testDriveDate ? ' · lái thử ' + fmtDate(x.testDriveDate) : ''}</small></div>${stagePill(x.stage)}<button type="button" class="btn small" data-act="deal:${x.id}">Mở</button></li>`).join('')}</ul>` : ''}`,
+    `${id ? `<button type="button" class="btn danger left" data-act="del-customer:${id}">Xoá</button><button type="button" class="btn" data-act="msg-customer:${id}">Nhắn tin</button><button type="button" class="btn" data-act="new-deal:${id}">+ Cơ hội</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`,
     () => {
-      const x = L.cleanCustomer({ id: id || L.nextId(S, 'c'), name: val('name'), channel: val('channel'), handle: val('handle'), phone: val('phone'), tags: val('tags'), address: val('address'), nextFollowUp: val('nextFollowUp'), note: val('note'), createdAt: id ? c.createdAt : today() });
+      const x = L.cleanCustomer({ id: id || L.nextId(S, 'c'), name: val('name'), channel: val('channel'), handle: val('handle'), phone: val('phone'), tags: val('tags'), nextFollowUp: val('nextFollowUp'), note: val('note'), createdAt: id ? c.createdAt : today() });
       if (!x.name) return 'Cần tên khách';
       const s = L.clone(S); const i = s.customers.findIndex((y) => y.id === x.id);
       if (i >= 0) s.customers[i] = x; else s.customers.push(x);
@@ -652,59 +657,50 @@
     });
   }
 
-  let draft = null;
-  function orderModal(id, preset) {
-    const o = id ? L.clone(S.orders.find((x) => x.id === id)) : L.cleanOrder(Object.assign({ date: today(), status: 'new', items: [] }, preset));
-    draft = o;
-    const active = S.products.filter((p) => p.active || o.items.some((it) => it.productId === p.id));
-    const lines = () => draft.items.map((it, i) => `<div class="line-item">
-        <select data-line="${i}" data-k="productId" aria-label="Sản phẩm">${it.productId && !product(it.productId) ? `<option>${esc(it.name)}</option>` : ''}${active.map((p) => `<option value="${esc(p.id)}" ${p.id === it.productId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-        <input type="number" min="1" data-line="${i}" data-k="qty" value="${it.qty}" aria-label="Số lượng"><input type="number" min="0" data-line="${i}" data-k="price" value="${it.price}" aria-label="Đơn giá">
-        <button type="button" class="btn small ghost" data-act="line-del:${i}" aria-label="Bỏ dòng">✕</button></div>`).join('');
-    const totals = () => { const t = L.orderTotals(draft); return `<div><span>Tạm tính</span><span>${money(t.subtotal)}</span></div><div><span>Giảm giá / phí ship</span><span>−${money(draft.discount)} / +${money(draft.shipFee)}</span></div>
-      <div class="big"><span>Tổng khách trả</span><span>${money(t.total)}</span></div><div><span>Còn phải thu</span><span class="${t.due ? 'red' : 'green'}">${money(t.due)}</span></div><div class="muted"><span>Lợi nhuận dự kiến</span><span>${money(t.profit)}</span></div>`; };
-    openModal(id ? 'Đơn ' + o.code : 'Tạo đơn mới', `
-      ${id ? `<div class="status-flow" role="group" aria-label="Trạng thái">${L.STATUSES.map((st) => `<button type="button" class="chip ${o.status === st ? 'active' : ''}" data-act="status:${id}:${st}">${L.STATUS_LABEL[st]}</button>`).join('')}</div>` : ''}
+  function dealModal(id, preset) {
+    const x = id ? S.deals.find((y) => y.id === id) : L.cleanDeal(Object.assign({ stage: 'lead', createdAt: today() }, preset));
+    const models = S.models.filter((p) => p.active || p.id === x.modelId);
+    openModal(id ? (customer(x.customerId) ? customer(x.customerId).name : 'Cơ hội') + ' · ' + x.code : 'Cơ hội bán mới', `
+      ${id ? `<div class="status-flow" role="group" aria-label="Giai đoạn">${L.STAGES.map((st) => `<button type="button" class="chip ${x.stage === st ? 'active' : ''}" data-act="stage:${id}:${st}">${esc(L.STAGE_LABEL[st])}</button>`).join('')}</div>` : ''}
       <div class="fields">
-        ${field('Khách hàng', `<select name="customerId"><option value="">Khách lẻ</option>${S.customers.map((c) => `<option value="${esc(c.id)}" ${c.id === o.customerId ? 'selected' : ''}>${esc(c.name)}${c.phone ? ' · ' + esc(c.phone) : ''}</option>`).join('')}</select>`)}
-        ${field('Ngày đặt', input('date', o.date, 'type="date" required'))}</div>
-      <div><div class="field"><span>Sản phẩm · SL · đơn giá</span></div><div class="line-items" id="lines">${lines()}</div>
-        <button type="button" class="btn small" data-act="line-add" style="margin-top:8px" ${active.length ? '' : 'disabled'}>+ Thêm sản phẩm</button>${active.length ? '' : ' <small class="muted">Thêm sản phẩm ở trang Sản phẩm trước.</small>'}</div>
-      <div class="fields">
-        ${field('Giảm giá', input('discount', o.discount || '', 'type="number" min="0" data-money'))}${field('Phí ship thu khách', input('shipFee', o.shipFee || '', 'type="number" min="0" data-money'))}
-        ${field('Khách đã trả / cọc', input('paid', o.paid || '', 'type="number" min="0" data-money'))}${field('Ghi chú', input('note', o.note, 'maxlength="2000"'))}</div>
-      <div class="totals" id="totals">${totals()}</div>`,
-    `${id ? `<button type="button" class="btn danger left" data-act="del-order:${id}">Xoá</button><button type="button" class="btn" data-act="msg-order:${id}">Tin nhắn</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu đơn</button>`,
+        ${field('Khách hàng', `<select name="customerId" required><option value="">Chọn khách…</option>${S.customers.map((c) => `<option value="${esc(c.id)}" ${c.id === x.customerId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`)}
+        ${id ? '' : field('Giai đoạn', `<select name="stage">${L.STAGES.map((st) => `<option value="${st}" ${st === x.stage ? 'selected' : ''}>${esc(L.STAGE_LABEL[st])}</option>`).join('')}</select>`)}
+        ${field('Mẫu xe', `<select name="modelId" id="dealModel"><option value="">${models.length ? 'Chọn mẫu…' : 'Chưa có mẫu xe (thêm ở trang Mẫu xe)'}</option>${models.map((p) => `<option value="${esc(p.id)}" ${p.id === x.modelId ? 'selected' : ''}>${esc(p.name + (p.trim ? ' · ' + p.trim : ''))}</option>`).join('')}</select>`)}
+        ${field('Màu / tuỳ chọn thêm', input('config', x.config, 'maxlength="300"'))}
+        ${field('Giá (tham khảo)', input('price', x.price || '', 'type="number" min="0" inputmode="numeric" id="dealPrice"'))}${field('Thanh toán', `<select name="payment">${L.PAYMENTS.map((p) => `<option ${p === x.payment ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>`)}
+        ${field('Ngày lái thử', input('testDriveDate', x.testDriveDate, 'type="date"'))}${field('Ngày đặt xe', input('orderDate', x.orderDate, 'type="date"'))}
+        ${field('Ngày giao (dự kiến / thực tế)', input('deliveryDate', x.deliveryDate, 'type="date"'))}${field('Trợ cấp ước tính', input('subsidy', x.subsidy || '', 'type="number" min="0" inputmode="numeric"'))}
+        ${field('Xe cũ muốn đổi (nếu có)', input('tradeIn', x.tradeIn, 'maxlength="200"'), true)}
+        ${x.stage === 'lost' ? field('Lý do không mua', input('lostReason', x.lostReason, 'maxlength="300"'), true) : ''}
+        ${field('Ghi chú (không gửi cho trợ lý AI)', `<textarea name="note" maxlength="2000">${esc(x.note)}</textarea>`, true)}</div>
+      <p class="muted small">Giá và trợ cấp chỉ là ước tính; kiểm tra lại trên hệ thống / trang chính thức trước khi báo khách.</p>`,
+    `${id ? `<button type="button" class="btn danger left" data-act="del-deal:${id}">Xoá</button><button type="button" class="btn" data-act="msg-deal:${id}">Tin nhắn</button>` : ''}<button type="button" class="btn" data-act="close">Huỷ</button><button class="btn primary" value="save">Lưu</button>`,
     () => {
-      readDraft();
-      const x = L.cleanOrder(Object.assign({}, draft, { id: id || L.nextId(S, 'o'), code: id ? o.code : L.nextOrderCode(S) }));
-      if (!x.date) return 'Cần ngày đặt';
-      if (!x.items.length) return 'Đơn cần ít nhất 1 sản phẩm';
-      const s = L.clone(S); const i = s.orders.findIndex((y) => y.id === x.id);
-      if (i >= 0) { x.status = s.orders[i].status; x.stockApplied = s.orders[i].stockApplied; s.orders[i] = x; } else s.orders.push(x);
-      s.seq = S.seq; persist(s, id ? 'Đã lưu đơn' : 'Đã tạo đơn ' + x.code);
+      const m = model(val('modelId'));
+      const y = L.cleanDeal(Object.assign({}, x, {
+        id: id || L.nextId(S, 'd'), code: id ? x.code : L.nextDealCode(S), customerId: val('customerId'), stage: id ? x.stage : val('stage'),
+        modelId: val('modelId'), modelName: m ? m.name : (val('modelId') ? x.modelName : ''), config: val('config') || (m && !id ? m.trim : val('config')),
+        price: val('price'), payment: val('payment'), testDriveDate: val('testDriveDate'), orderDate: val('orderDate'), deliveryDate: val('deliveryDate'),
+        subsidy: val('subsidy'), tradeIn: val('tradeIn'), lostReason: x.stage === 'lost' ? val('lostReason') : x.lostReason, note: val('note'), updatedAt: today(),
+      }));
+      if (!y.customerId) return 'Chọn khách hàng';
+      const s = L.clone(S); const i = s.deals.findIndex((z) => z.id === y.id);
+      if (i >= 0) s.deals[i] = y; else s.deals.push(y);
+      s.seq = S.seq; persist(s, id ? 'Đã lưu cơ hội' : 'Đã tạo cơ hội ' + y.code);
     });
-    draft._lines = lines; draft._totals = totals;
-  }
-  function readDraft() {
-    if (!draft) return;
-    draft.customerId = val('customerId'); draft.date = val('date'); draft.note = val('note');
-    ['discount', 'shipFee', 'paid'].forEach((k) => { draft[k] = Math.max(0, Math.round(Number(val(k)) || 0)); });
-  }
-  function refreshDraft(full) {
-    if (full) $('#lines').innerHTML = draft._lines();
-    $('#totals').innerHTML = draft._totals();
   }
 
-  function messageModal({ customerId, orderId }) {
-    const o = orderId && S.orders.find((x) => x.id === orderId);
-    const c = customer(customerId || (o && o.customerId));
-    const ctx = L.templateContext(S, { customer: c, order: o });
-    const pick = o ? (o.status === 'shipping' ? 't-ship' : o.status === 'done' ? 't-care' : 't-confirm') : 't-care';
+  function messageModal({ customerId, dealId }) {
+    const d = dealId && S.deals.find((x) => x.id === dealId);
+    const c = customer(customerId || (d && d.customerId));
+    const deal = d || (c && S.deals.filter((x) => x.customerId === c.id).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0]);
+    const ctx = L.templateContext(S, { customer: c, deal });
+    const pick = !deal ? 't-thanks' : { lead: 't-thanks', testdrive: deal.testDriveDate >= today() ? 't-testdrive' : 't-after', consult: 't-quote', ordered: 't-delivery', delivered: 't-care', lost: 't-thanks' }[deal.stage];
     const tpl = S.templates.find((t) => t.id === pick) || S.templates[0];
     openModal('Tin nhắn cho ' + (c ? c.name : 'khách'), `
       ${field('Mẫu', `<select id="msgTpl">${S.templates.map((t) => `<option value="${esc(t.id)}" ${tpl && t.id === tpl.id ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select>`)}
-      <label class="field"><span>Nội dung (sửa được trước khi chép)</span><textarea id="msgText" rows="8">${esc(tpl ? L.fillTemplate(tpl.body, ctx) : '')}</textarea></label>
+      <label class="field"><span>Nội dung (sửa được trước khi chép)</span><textarea id="msgText" rows="10">${esc(tpl ? L.fillTemplate(tpl.body, ctx) : '')}</textarea></label>
+      <p class="muted small" id="msgHole" ${tpl && /\{\w+\}/.test(L.fillTemplate(tpl.body, ctx)) ? '' : 'hidden'}>Còn ô {…} chưa có dữ liệu (ví dụ ngày giao chưa ghi): sửa tay trước khi gửi.</p>
       ${c ? `<small class="muted">${esc(c.channel)}${c.handle ? ' · ' + esc(c.handle) : ''}${c.phone ? ' · ' + esc(c.phone) : ''}</small>` : ''}`,
     `<button type="button" class="btn" data-act="close">Đóng</button><button type="button" class="btn primary" data-act="copy-msg">Sao chép</button>`, null);
     form.dataset.ctx = JSON.stringify(ctx);
@@ -714,8 +710,8 @@
     const t = id ? S.templates.find((x) => x.id === id) : { title: '', body: '' };
     openModal(id ? 'Sửa mẫu tin nhắn' : 'Mẫu tin nhắn mới', `
       ${field('Tên mẫu', input('title', t.title, 'required maxlength="80"'))}
-      ${field('Nội dung', `<textarea name="body" rows="7" maxlength="3000">${esc(t.body)}</textarea>`)}
-      <small class="muted">Từ khoá: {ten} tên khách · {shop} tên shop · {san_pham} danh sách · {tong} tổng · {ma_don} · {da_tra} · {con_lai}</small>`,
+      ${field('Nội dung', `<textarea name="body" rows="9" maxlength="3000">${esc(t.body)}</textarea>`)}
+      <small class="muted">Từ khoá: {ten} tên khách · {toi} tên bạn · {mau_xe} mẫu xe · {ngay_lai_thu} · {ngay_giao} · {gia} giá · {ma} mã cơ hội</small>`,
     saveBtns(id && `del-template:${id}`), () => {
       const x = { id: id || L.nextId(S, 't'), title: val('title').trim().slice(0, 80), body: val('body').slice(0, 3000) };
       if (!x.title) return 'Cần tên mẫu';
@@ -776,7 +772,7 @@
     profile: () => profileModal(),
     'profile-interview': () => { if (modal.open) closeModal(); UI.tab = 'chat'; sendChat('Phỏng vấn mình để lập hồ sơ nhé: hỏi từng câu một (chức danh và công ty, ngày bắt đầu làm, sản phẩm bán, khách hàng và ngôn ngữ với khách, quy trình bán, KPI, mục tiêu tháng, giọng văn, điều không được nói, điều mình đang cần học) và ghi lại từng câu trả lời.'); },
     'learn-today': () => sendChat('Cho mình bài học ngắn hôm nay (khoảng 5 phút) phù hợp với số ngày mình đã làm và điều mình đang cần học trong hồ sơ: 1 kiến thức sản phẩm hoặc quy trình (có nguồn chính thức), 1 mẹo giao tiếp với khách, và 2 câu hỏi kiểm tra cuối bài.'),
-    'brief-ask': () => sendChat('Lên kế hoạch hôm nay cho mình: việc đến hạn trong bộ nhớ, khách cần chăm sóc, đơn còn nợ, hàng sắp hết và tiến độ mục tiêu tháng. Sắp xếp theo thứ tự ưu tiên, kèm tin nhắn mẫu nếu cần.'),
+    'brief-ask': () => sendChat('Lên kế hoạch hôm nay cho mình: việc đến hạn trong bộ nhớ, lịch lái thử, khách cần gọi lại, xe sắp giao, cơ hội đứng yên và tiến độ mục tiêu tháng. Sắp xếp theo thứ tự ưu tiên, kèm tin nhắn mẫu (tiếng Nhật, có dịch) nếu cần.'),
     'chat-like': async (i) => { const m = UI.chat[Number(i)]; if (m && await memApi('styleSave', { text: m.text }, 'Đã lưu làm mẫu giọng văn')) { m.liked = true; render(); } },
     'chat-style': (i) => styleModal(i),
     'chat-mode': (m) => { if (!MODE_LABEL[m]) return; UI.chatMode = m; try { localStorage.setItem(CHAT_MODE, m); } catch (e) { /* ignore */ } render(); },
@@ -785,49 +781,40 @@
       <button type="button" class="nav-btn" data-act="logout"><span class="ico" aria-hidden="true">⎋</span><span>Đăng xuất</span></button></div>`, ''),
     tab: (id) => { if (modal.open) closeModal(); UI.tab = id; UI.search = ''; render(); $('#main').focus(); window.scrollTo(0, 0); },
     close: closeModal,
-    'new-order': (cid) => orderModal(null, cid ? { customerId: cid } : {}),
+    'new-deal': (cid) => dealModal(null, cid ? { customerId: cid } : {}),
     'new-customer': () => customerModal(null),
-    'new-product': () => productModal(null),
+    'new-model': () => modelModal(null),
     'new-template': () => templateModal(null),
-    order: (id) => orderModal(id), customer: (id) => customerModal(id), product: (id) => productModal(id), template: (id) => templateModal(id),
-    ofilter: (k) => { UI.orderFilter = k; render(); },
-    status: (arg) => {
+    deal: (id) => dealModal(id), customer: (id) => customerModal(id), model: (id) => modelModal(id), template: (id) => templateModal(id),
+    dfilter: (k) => { UI.dealFilter = k; UI.tab = 'deals'; render(); },
+    stage: (arg) => {
       const [id, st] = arg.split(':');
-      let s = L.setOrderStatus(S, id, st);
-      const o = s.orders.find((x) => x.id === id);
-      if (st === 'done' && o.customerId) { const c = s.customers.find((x) => x.id === o.customerId); if (c) c.nextFollowUp = L.addDays(today(), S.settings.followUpDays); }
-      persist(s, 'Đơn ' + o.code + ': ' + L.STATUS_LABEL[st] + (st === 'done' ? ' · đã trừ kho, hẹn chăm sóc khách' : ''));
-      orderModal(id);
+      const s = L.setDealStage(S, id, st, today());
+      const x = s.deals.find((y) => y.id === id);
+      persist(s, x.code + ': ' + L.STAGE_LABEL[st] + (st === 'delivered' ? ' · đã hẹn hỏi thăm sau giao xe' : ''));
+      dealModal(id);
     },
-    'line-add': () => { readDraft(); const p = S.products.find((x) => x.active); if (p) { draft.items.push({ productId: p.id, name: p.name, qty: 1, price: p.price, cost: p.cost }); refreshDraft(true); } },
-    'line-del': (i) => { readDraft(); draft.items.splice(Number(i), 1); refreshDraft(true); },
-    'del-order': (id) => confirmModal('Xoá đơn?', 'Xoá hẳn đơn này. Kho đã trừ (nếu có) sẽ không tự hoàn lại — hãy chuyển sang “Đã huỷ” nếu muốn hoàn kho.', 'Xoá đơn', () => remove('orders', id, 'Đã xoá đơn')),
-    'del-customer': (id) => confirmModal('Xoá khách?', 'Đơn của khách vẫn giữ lại, hiển thị là “Khách lẻ”.', 'Xoá khách', () => remove('customers', id, 'Đã xoá khách')),
-    'del-product': (id) => confirmModal('Xoá sản phẩm?', 'Các đơn cũ vẫn giữ tên và giá đã bán. Có thể chọn “Ngừng bán” thay vì xoá.', 'Xoá', () => remove('products', id, 'Đã xoá sản phẩm')),
+    'del-deal': (id) => confirmModal('Xoá cơ hội?', 'Xoá hẳn cơ hội này. Nếu khách không mua, nên chọn giai đoạn “Không mua” để giữ lịch sử.', 'Xoá', () => remove('deals', id, 'Đã xoá cơ hội')),
+    'del-customer': (id) => confirmModal('Xoá khách?', 'Các cơ hội của khách vẫn giữ lại, hiển thị là “Khách chưa ghi”.', 'Xoá khách', () => remove('customers', id, 'Đã xoá khách')),
+    'del-model': (id) => confirmModal('Xoá mẫu xe?', 'Các cơ hội cũ vẫn giữ tên mẫu xe. Có thể chọn “Ngừng bán” thay vì xoá.', 'Xoá', () => remove('models', id, 'Đã xoá mẫu xe')),
     'del-template': (id) => confirmModal('Xoá mẫu?', 'Xoá mẫu tin nhắn này.', 'Xoá', () => remove('templates', id, 'Đã xoá mẫu')),
     'msg-customer': (id) => messageModal({ customerId: id }),
-    'msg-order': (id) => messageModal({ orderId: id }),
+    'msg-deal': (id) => messageModal({ dealId: id }),
     'copy-msg': () => copy($('#msgText').value),
-    'copy-template': (id) => { const t = S.templates.find((x) => x.id === id); copy(L.fillTemplate(t.body, { shop: S.settings.shopName })); },
     followed: (id) => { const s = L.clone(S); const c = s.customers.find((x) => x.id === id); c.nextFollowUp = L.addDays(today(), S.settings.followUpDays); persist(s, 'Hẹn lại ' + c.name + ' ngày ' + fmtDate(c.nextFollowUp)); },
-    'quote-del': (i) => { UI.quote.splice(Number(i), 1); render(); },
-    'quote-clear': () => { UI.quote = []; render(); },
-    'copy-quote': () => copy($('pre.message').textContent),
-    'quote-to-order': () => orderModal(null, { customerId: UI.quoteCustomer, items: UI.quote.map((x) => { const p = product(x.productId); return { productId: p.id, name: p.name, qty: x.qty, price: p.price, cost: p.cost }; }) }),
     'save-settings': () => {
       const s = L.clone(S);
-      s.settings.shopName = $('#setShop').value.trim().slice(0, 60) || 'Hani';
-      s.settings.currency = L.CURRENCIES.includes($('#setCurrency').value) ? $('#setCurrency').value : 'VND';
+      s.settings.displayName = $('#setName').value.trim().slice(0, 60);
+      s.settings.currency = L.CURRENCIES.includes($('#setCurrency').value) ? $('#setCurrency').value : 'JPY';
       s.settings.followUpDays = Math.min(60, Math.max(1, Math.round(Number($('#setFollow').value) || 3)));
-      s.settings.lowStock = Math.max(0, Math.round(Number($('#setLow').value) || 0));
-      s.settings.orderPrefix = $('#setPrefix').value.trim().replace(/[^\w]/g, '').slice(0, 6) || 'HN';
+      s.settings.codePrefix = $('#setPrefix').value.trim().replace(/[^\w]/g, '').slice(0, 6) || 'D';
       persist(s, 'Đã lưu cài đặt');
     },
     backup: () => { download(`support-sale-hani-${today()}.json`, L.backupJson(S, new Date().toISOString()), 'application/json'); setMeta({ lastBackup: today() }); toast('Đã tải file sao lưu'); render(); },
-    csv: () => download(`don-hang-${today()}.csv`, L.ordersCsv(S), 'text/csv;charset=utf-8'),
+    csv: () => download(`pipeline-${today()}.csv`, L.dealsCsv(S), 'text/csv;charset=utf-8'),
     import: () => $('#importFile').click(),
     sample: () => confirmModal('Nạp dữ liệu mẫu?', 'Dữ liệu hiện tại sẽ được thay bằng dữ liệu mẫu (giả). Hãy tải file sao lưu trước nếu cần.', 'Nạp mẫu', () => { closeModal(); persist(L.sampleState(today()), 'Đã nạp dữ liệu mẫu'); }),
-    wipe: () => confirmModal('Xoá toàn bộ dữ liệu?', 'Mọi sản phẩm, khách và đơn trên trình duyệt này sẽ bị xoá. Không hoàn tác được nếu chưa sao lưu.', 'Xoá hết', () => { closeModal(); persist(L.emptyState(), 'Đã xoá dữ liệu'); }),
+    wipe: () => confirmModal('Xoá toàn bộ dữ liệu?', 'Mọi mẫu xe, khách và cơ hội sẽ bị xoá. Máy chủ vẫn giữ bản sao 14 ngày; nên tải file sao lưu trước.', 'Xoá hết', () => { closeModal(); persist(L.emptyState(), 'Đã xoá dữ liệu'); }),
   };
 
   document.addEventListener('click', (e) => {
@@ -851,7 +838,6 @@
     if (typeof err === 'string') return toast(err);
     if (onSubmit === fn) closeModal();
   });
-  modal.addEventListener('close', () => { draft = null; });
 
   document.addEventListener('input', (e) => {
     const t = e.target;
@@ -859,28 +845,18 @@
     if (t.id === 'search') {
       UI.search = t.value;
       const pos = t.selectionStart; render(); const s = $('#search'); s.focus(); s.setSelectionRange(pos, pos);
-    } else if (t.closest('#modalForm') && draft) {
-      if (t.dataset.line != null) {
-        const it = draft.items[Number(t.dataset.line)], k = t.dataset.k;
-        if (k === 'productId') { const p = product(t.value); Object.assign(it, { productId: p.id, name: p.name, price: p.price, cost: p.cost }); readDraft(); return refreshDraft(true); }
-        it[k] = Math.max(k === 'qty' ? 1 : 0, Math.round(Number(t.value) || 0));
-      }
-      readDraft(); refreshDraft(false);
     }
   });
   document.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.id === 'quoteAdd' && t.value) {
-      const ex = UI.quote.find((x) => x.productId === t.value);
-      if (ex) ex.qty += 1; else UI.quote.push({ productId: t.value, qty: 1 });
-      render();
-    } else if (t.id === 'quoteCustomer') { UI.quoteCustomer = t.value; render(); }
-    else if (t.dataset.quoteQty != null) { UI.quote[Number(t.dataset.quoteQty)].qty = Math.min(999, Math.max(1, Math.round(Number(t.value) || 1))); render(); }
+    if (t.id === 'msgCustomer') { UI.msgCustomer = t.value; UI.msgDeal = ''; render(); }
+    else if (t.id === 'msgDeal') { UI.msgDeal = t.value; render(); }
+    else if (t.id === 'msgTplSel') { UI.msgTpl = t.value; render(); }
+    else if (t.id === 'dealModel') { const m = model(t.value), pr = $('#dealPrice'); if (m && pr && !Number(pr.value)) pr.value = m.price || ''; }
     else if (t.id === 'msgTpl') {
       const tpl = S.templates.find((x) => x.id === t.value);
       $('#msgText').value = L.fillTemplate(tpl.body, JSON.parse(form.dataset.ctx || '{}'));
-    } else if (t.dataset.line != null && draft) {
-      // selects fire "change"; handled in input for most browsers
+      $('#msgHole').hidden = !/\{\w+\}/.test($('#msgText').value);
     }
   });
   $('#importFile').addEventListener('change', (e) => {
@@ -890,7 +866,7 @@
     file.text().then((text) => {
       let next;
       try { next = L.parseBackup(text); } catch (err) { return toast(err.message); }
-      confirmModal('Nhập dữ liệu?', `File có ${next.products.length} sản phẩm, ${next.customers.length} khách, ${next.orders.length} đơn. Dữ liệu hiện tại sẽ bị thay thế.`, 'Nhập', () => { closeModal(); persist(next, 'Đã nhập dữ liệu'); });
+      confirmModal('Nhập dữ liệu?', `File có ${next.models.length} mẫu xe, ${next.customers.length} khách, ${next.deals.length} cơ hội. Dữ liệu hiện tại sẽ bị thay thế.`, 'Nhập', () => { closeModal(); persist(next, 'Đã nhập dữ liệu'); });
     });
   });
   document.addEventListener('input', (e) => {
@@ -911,8 +887,8 @@
   /* ---------- render ---------- */
   function render() {
     if (!S) return;
-    $('#shopName').textContent = S.settings.shopName;
-    document.title = 'Support Sale ' + S.settings.shopName;
+    $('#shopName').textContent = S.settings.displayName || 'Hani';
+    document.title = 'Support Sale Hani';
     $('#nav').innerHTML = navHtml(false);
     $('#bottomNav').innerHTML = navHtml(true);
     $('#main').innerHTML = `<div class="topline"><span id="sync"></span></div>` + (PAGES[UI.tab] || PAGES.today)();
