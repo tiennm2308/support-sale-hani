@@ -172,3 +172,21 @@ test('video helpers: sizes, timeline, scene at time, wrapping (CJK and words), r
   assert.match(ctx, /Mẫu xe: Sample Model A Standard \| giá tham khảo ¥5,000,000/);
   assert.ok(!ctx.includes('Sample Model B') && !/Khách/.test(ctx), 'only chosen models, no customers');
 });
+
+test('video research helpers: request from an option, style text, pairing code, voice lines, production kit', () => {
+  const o = {title: 'POV', concept: 'Một ngày với xe điện', hook: '朝の5分', format: 'POV', beats: ['Sáng', 'Sạc', 'Mời lái thử'], seconds: 30};
+  assert.equal(L.researchRequest(o, 'thêm trợ cấp'), 'Làm video theo phương án "POV": Một ngày với xe điện\nMở đầu 3 giây: 朝の5分\nĐịnh dạng: POV\nCác nhịp: 1) Sáng 2) Sạc 3) Mời lái thử\nthêm trợ cấp');
+  const R = {page: {name: 'Sample Page', summary: 'Ấm áp', formats: ['POV'], hooks: [], pacing: 'nhanh'}, trends: [{name: 'T1'}], options: [o]};
+  assert.match(L.researchStyle(R, o), /PHONG CÁCH PAGE Sample Page: Ấm áp\nĐịnh dạng hay dùng: POV\nNhịp: nhanh\nTrend: T1\nPHƯƠNG ÁN ĐÃ CHỌN: POV/);
+  const code = L.pairCode('http://127.0.0.1:8790/api', 'a'.repeat(64));
+  assert.match(code, /^[A-Za-z0-9_-]+$/);
+  assert.deepEqual(JSON.parse(Buffer.from(code, 'base64url').toString()), {u: 'http://127.0.0.1:8790/api', s: 'a'.repeat(64)});
+  const sb = {title: 'T', aspect: '9:16', scenes: [{type: 'title', heading: 'A', lines: [], seconds: 3, narration: 'old'}, {type: 'cta', heading: 'B', lines: ['予約'], seconds: 4}], warnings: ['w'], sources: []};
+  const v = L.applyVoice(sb, {lines: [{scene: 2, text: 'ご予約を'}]});
+  assert.deepEqual(v.scenes.map((s) => s.narration), ['old', 'ご予約を']);
+  assert.equal(sb.scenes[1].narration, undefined, 'original untouched');
+  const md = L.videoKitMarkdown(v, {voice: {direction: 'ấm', lines: [{scene: 2, text: 'ご予約を', vi: 'mời đặt'}]}, shots: {shots: [{scene: 1, shot: 'xe', angle: 'thấp'}], broll: ['bánh']},
+    sound: {music: {mood: 'vui', bpm: '110', search: ['upbeat']}, cues: []}, post: {caption: 'Xin chào', hashtags: ['#EV']}}, R, o);
+  for (const s of ['# T', 'Phương án: **POV**', '### Cảnh 1 · 0:00–0:03 · title', '- 🎙 Lời đọc: old', '- 🎥 Quay: xe · thấp', '- 🎙 Lời đọc: ご予約を (mời đặt)', '## Cảnh phụ nên quay sẵn', 'vui · 110 BPM · tìm: upbeat', '## Đăng bài', '#EV', '## Kiểm tra trước khi đăng']) assert.ok(md.includes(s), s);
+  assert.deepEqual(L.videoMime((t) => t === 'video/webm;codecs=vp9,opus', true), {type: 'video/webm;codecs=vp9,opus', ext: 'webm'});
+});

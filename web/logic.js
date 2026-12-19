@@ -345,10 +345,86 @@
     return lines;
   }
   /** Best recordable type: MP4 (H.264) when the browser can, else WebM. isSupported = MediaRecorder.isTypeSupported. */
-  function videoMime(isSupported) {
-    const list = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  function videoMime(isSupported, audio) {
+    const list = audio
+      ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+      : ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
     const type = list.find((m) => { try { return isSupported(m); } catch (e) { return false; } }) || '';
     return { type, ext: /mp4/.test(type) ? 'mp4' : 'webm' };
+  }
+  /** The chosen research option → the request for the coordinator (≤ 1500 characters). */
+  function researchRequest(option, extra) {
+    const o = option || {};
+    return [`Làm video theo phương án "${str(o.title, 100)}": ${str(o.concept, 500)}`,
+      o.hook ? `Mở đầu 3 giây: ${str(o.hook, 200)}` : '', o.format ? `Định dạng: ${str(o.format, 120)}` : '',
+      (o.beats || []).length ? `Các nhịp: ${o.beats.map((x, i) => `${i + 1}) ${str(x, 200)}`).join(' ')}` : '',
+      str(extra, 400)].filter(Boolean).join('\n').slice(0, 1500);
+  }
+  /** Page style + chosen option, given to the coordinator and the crew as data (≤ 2000 characters). */
+  function researchStyle(research, option) {
+    const r = research || {}, p = r.page || {};
+    return [p.name || p.summary ? `PHONG CÁCH PAGE ${str(p.name, 120)}: ${str(p.summary, 600)}` : '',
+      (p.formats || []).length ? `Định dạng hay dùng: ${p.formats.join('; ')}` : '', (p.hooks || []).length ? `Kiểu mở đầu: ${p.hooks.join('; ')}` : '',
+      p.pacing ? `Nhịp: ${p.pacing}` : '', p.tone ? `Giọng: ${p.tone}` : '', p.cta ? `Kêu gọi: ${p.cta}` : '',
+      (r.trends || []).length ? `Trend: ${r.trends.slice(0, 4).map((t) => t.name).join('; ')}` : '',
+      option ? `PHƯƠNG ÁN ĐÃ CHỌN: ${str(option.title, 100)}: ${str(option.concept, 400)} · mở đầu: ${str(option.hook, 200)}` : '']
+      .filter(Boolean).join('\n').slice(0, 2000);
+  }
+  /** Pairing code for tools/muse-worker.mjs: base64url of {u: API URL, s: secret}. */
+  function pairCode(url, secret) {
+    const json = JSON.stringify({ u: url, s: secret });
+    const b64 = typeof btoa === 'function' ? btoa(json) : Buffer.from(json, 'utf8').toString('base64');
+    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  /** The voice director's lines become the scenes' narration. */
+  function applyVoice(storyboard, voice) {
+    const lines = (voice && voice.lines) || [];
+    return Object.assign({}, storyboard, { scenes: storyboard.scenes.map((sc, i) => {
+      const l = lines.find((x) => x.scene === i + 1);
+      return l && l.text ? Object.assign({}, sc, { narration: l.text }) : sc;
+    }) });
+  }
+  /** Production kit as Markdown: storyboard, voice, shots, sound, post, research. */
+  function videoKitMarkdown(sb, crew, research, option) {
+    crew = crew || {};
+    const tl = videoTimeline(sb.scenes), t = (x) => `${Math.floor(x / 60)}:${String(Math.round(x % 60)).padStart(2, '0')}`;
+    const voice = crew.voice || {}, shots = crew.shots || {}, sound = crew.sound || {}, post = crew.post || {};
+    const by = (list, n) => (list || []).filter((x) => x.scene === n);
+    const out = [`# ${sb.title}`, '', `${sb.aspect} · ${Math.round(tl.total)} giây · ${sb.scenes.length} cảnh`];
+    if (option) out.push('', `Phương án: **${option.title}**: ${option.concept}`);
+    if (research && research.page && research.page.summary) out.push(`Phong cách page: ${research.page.summary}`);
+    if (voice.direction) out.push('', '## Giọng đọc', voice.direction);
+    if (shots.gear) out.push('', '## Thiết bị', shots.gear);
+    out.push('', '## Phân cảnh');
+    tl.items.forEach((it, i) => {
+      const sc = it.scene, n = i + 1;
+      out.push('', `### Cảnh ${n} · ${t(it.start)}–${t(it.end)} · ${sc.type}`);
+      const text = [sc.heading, sc.value, sc.label, ...(sc.lines || []), sc.left && sc.left.value ? `${sc.left.label} ${sc.left.value} / ${sc.right.label} ${sc.right.value}` : ''].filter(Boolean);
+      if (text.length) out.push(`- Chữ trên hình: ${text.join(' · ')}`);
+      if (sc.caption) out.push(`- Phụ đề: ${sc.caption}`);
+      by(voice.lines, n).forEach((l) => out.push(`- 🎙 Lời đọc: ${l.text}${l.vi ? ` (${l.vi})` : ''}${l.tip ? ` · cách đọc: ${l.tip}` : ''}`));
+      if (!by(voice.lines, n).length && sc.narration) out.push(`- 🎙 Lời đọc: ${sc.narration}`);
+      by(shots.shots, n).forEach((s) => out.push(`- 🎥 Quay: ${[s.shot, s.angle, s.move, s.place, s.props].filter(Boolean).join(' · ')}${s.tip ? ` · mẹo: ${s.tip}` : ''}`));
+      by(sound.cues, n).forEach((c) => out.push(`- 🔊 Âm thanh: ${c.sfx}`));
+    });
+    if ((shots.broll || []).length) out.push('', '## Cảnh phụ nên quay sẵn', ...shots.broll.map((x) => `- ${x}`));
+    if (sound.music) {
+      const m = sound.music;
+      out.push('', '## Nhạc', [m.mood, m.bpm ? `${m.bpm} BPM` : '', (m.search || []).length ? `tìm: ${m.search.join(', ')}` : ''].filter(Boolean).join(' · '));
+      if (m.why) out.push(m.why);
+      if (sound.mix) out.push(`Mix: ${sound.mix}`);
+    }
+    if (post.caption || sb.post) {
+      out.push('', '## Đăng bài', post.caption || sb.post);
+      if ((post.hashtags || []).length) out.push('', post.hashtags.join(' '));
+      if (post.pinned) out.push('', `Bình luận ghim: ${post.pinned}`);
+      if (post.time) out.push(`Giờ đăng: ${post.time}`);
+      if (post.cover && post.cover.title) out.push(`Ảnh bìa: ${post.cover.title}${post.cover.hint ? ` · ${post.cover.hint}` : ''}`);
+    }
+    if ((sb.warnings || []).length) out.push('', '## Kiểm tra trước khi đăng', ...sb.warnings.map((w) => `- ${w}`));
+    const src = (sb.sources || []).concat((research && research.sources) || []);
+    if (src.length) out.push('', '## Nguồn', ...src.map((s) => `- ${s.title || s.url}: ${s.url}`));
+    return out.join('\n') + '\n';
   }
   /** Context sent to the video agents: the chosen car models only (no customer data). */
   function videoContext(state, modelIds) {
@@ -362,6 +438,6 @@
   const api = { STAGES, STAGE_LABEL, OPEN, CHANNELS, PAYMENTS, CURRENCIES, FORMAT_VERSION, formatMoney, jaDate, emptyState, defaultTemplates, nextId,
     nextDealCode, cleanModel, cleanCustomer, cleanDeal, setDealStage, customerStats, addDays, dashboard, fillTemplate, templateContext,
     migrateV1, parseBackup, backupJson, dealsCsv, sampleState, clone, chatContext, brief,
-    videoSize, videoTimeline, videoSceneAt, wrapText, videoMime, videoContext };
+    videoSize, videoTimeline, videoSceneAt, wrapText, videoMime, videoContext, researchRequest, researchStyle, pairCode, applyVoice, videoKitMarkdown };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SSH = api;
 })(typeof window !== 'undefined' ? window : globalThis);

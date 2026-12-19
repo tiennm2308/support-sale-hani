@@ -21,7 +21,7 @@ Tên hãng, mẫu xe và thông tin cá nhân không nằm trong code: người 
 | Khách hàng | Nguồn khách, SĐT, email / LINE, nhãn, ghi chú nhu cầu, ngày hẹn liên hệ, các cơ hội của khách |
 | Mẫu xe & giá | Mẫu, cấu hình, giá tham khảo, nguồn chính thức và ngày kiểm tra (nhắc kiểm tra lại sau 30 ngày) |
 | Tin nhắn mẫu | Soạn cho khách theo mẫu (お問い合わせのお礼, 試乗のご案内, 試乗のお礼, お見積り, 納車日のご案内, 納車後のご連絡) với `{ten}`, `{toi}`, `{mau_xe}`, `{ngay_lai_thu}`, `{ngay_giao}`, `{gia}`, `{ma}` |
-| Tạo video | Mô tả video (hoặc gõ "tạo video …" trong chat) → điều phối chia mảng → mỗi mảng một trợ lý làm song song → điều phối ghép & kiểm tra → sửa cảnh, thêm ảnh → dựng và tải file MP4 ngay trên máy; kèm kịch bản lồng tiếng và chú thích bài đăng |
+| Tạo video | Nhập page muốn làm theo → trợ lý tìm phong cách page và trend Reels, đề xuất 3 phương án → chọn một → điều phối chia 3–8 mảng → mỗi mảng một trợ lý → ghép & kiểm tra → 4 trợ lý: giọng đọc, phân cảnh quay, âm thanh, đăng bài → thu giọng (mic của máy đang mở trang) hoặc tải giọng / nhạc, thả clip vào cảnh → dựng MP4 có tiếng. Mọi bước chạy bằng Muse khi worker trên máy Mac đang chạy, không thì Gemini |
 | Cài đặt & sao lưu | Tên ký trong tin nhắn, JPY/VND, số ngày hẹn liên hệ lại; tải / nhập file sao lưu, xuất pipeline CSV, đăng xuất |
 
 Dữ liệu cũ dạng shop (format 1: sản phẩm / đơn hàng) được tự chuyển sang dạng mới khi mở app: khách giữ nguyên,
@@ -68,3 +68,12 @@ Không cần cài package nào (Node ≥ 20). Chỉ dùng dữ liệu mẫu (gi�
 Đăng xuất mọi thiết bị: chạy hàm `revokeAllSessions` trong trình soạn Apps Script.
 
 Xem `ARCHITECTURE.md` cho sơ đồ và ranh giới bảo mật.
+
+### Muse cho trang Tạo video (máy Mac của chủ tài khoản)
+
+1. Cần cầu nối `~/AI-Workspace/muse-web-mcp` đã đăng nhập Muse (`.venv/bin/python server.py --login`).
+2. Trên trang Tạo video bấm **Kết nối Muse**, chạy lệnh hiện ra: `node tools/muse-worker.mjs --pair <mã>` (một lần;
+   mã lưu ở `~/.config/support-sale-hani/muse-worker.json`, quyền 600, không nằm trong repo).
+3. Chạy `node tools/muse-worker.mjs` khi muốn Muse làm việc (không phải LaunchAgent; Ctrl+C để dừng).
+4. Song song: `node tools/muse-worker.mjs --setup-slots 3`, đăng nhập Muse một lần cho mỗi slot mới theo lệnh in ra,
+   rồi `node tools/muse-worker.mjs` (dùng 3 slot). Máy tắt thì các bước tự chuyển sang Gemini.

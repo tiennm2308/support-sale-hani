@@ -470,3 +470,114 @@ test('video: coordinator plans, segment agents run separately, coordinator merge
   b.props.set('VIDEO_DAILY_LIMIT', '1');
   assert.equal(b.call({op: 'videoPlan', token: hani, request: 'again'}).error, 'VIDEO_LIMIT');
 });
+
+test('video Muse queue: auto picks Muse only while the paired Mac worker polls; tasks finish through the step; fallback when the Mac is off', () => {
+  const calls = [];
+  const b = chatSetup(({url, body}) => {
+    const sys = body.systemInstruction ? body.systemInstruction.parts[0].text : body.messages[0].content;
+    calls.push({url, sys});
+    const out = /NGHIÊN CỨU TREND/.test(sys) ? {page: {name: 'Sample Page', summary: 'gemini', accessed: false}, options: [{title: 'G', concept: 'gemini option'}]}
+      : /chuyển câu trả lời/.test(sys) ? {page: {summary: 'reshaped'}, options: [{title: 'R', concept: 'reshaped option'}]} : {};
+    return {status: 200, body: {candidates: [{content: {parts: [{text: JSON.stringify(out)}]}}]}};
+  });
+  const hani = b.tokenFor('hani@example.com'), owner = b.tokenFor('owner@example.com');
+  b.props.set('GEMINI_API_KEY', 'gm');
+  const ask = {op: 'videoResearch', token: hani, page: 'https://www.facebook.com/sample-page', refs: ['https://example.com/r1'], goal: 'Mời lái thử', seconds: 30};
+  // Not paired: auto → Gemini now; forced Muse → error.
+  assert.equal(b.call(Object.assign({}, ask, {engine: 'muse'})).error, 'BAD_REQUEST');
+  const g = b.call(ask);
+  assert.equal(g.engine, 'gemini'); assert.equal(g.research.options[0].title, 'G'); assert.equal(g.research.page.accessed, false);
+  // Pairing: the secret is returned once, only its hash is stored; wrong secrets are refused.
+  const {secret} = b.call({op: 'videoWorkerPair', token: owner});
+  assert.match(secret, /^[a-f0-9]{64}$/);
+  assert.ok(![...b.props.values()].some((v) => String(v).includes(secret)), 'secret not stored');
+  assert.equal(b.call({op: 'videoWorker', secret: 'f'.repeat(64), action: 'next'}).error, 'AUTH_REQUIRED');
+  assert.equal(b.call({op: 'videoWorker', action: 'next'}).error, 'AUTH_REQUIRED');
+  assert.deepEqual(b.call({op: 'videoWorkerStatus', token: hani}).worker, {paired: true, online: false});
+  // Paired but not polling → still Gemini. Polling → Muse queue.
+  assert.equal(b.call(ask).engine, 'gemini');
+  assert.equal(b.call({op: 'videoWorker', secret, action: 'next'}).job, null);
+  assert.deepEqual(b.call({op: 'videoWorkerStatus', token: hani}).worker, {paired: true, online: true});
+  const n = calls.length;
+  const q = b.call(ask);
+  assert.equal(q.status, 'queued'); assert.equal(q.engine, 'muse'); assert.match(q.taskId, /^t[a-f0-9]{16}$/);
+  assert.equal(calls.length, n, 'no API call when Muse takes the task');
+  assert.equal(b.call({op: 'videoTaskGet', token: owner, id: q.taskId}).error, 'NOT_FOUND', 'other account cannot read');
+  assert.equal(b.call({op: 'videoTaskGet', token: hani, id: q.taskId}).status, 'queued');
+  const job = b.call({op: 'videoWorker', secret, action: 'next'}).job;
+  assert.equal(job.id, q.taskId); assert.equal(job.step, 'research');
+  assert.match(job.prompt, /NGHIÊN CỨU TREND[\s\S]*sample-page[\s\S]*example\.com\/r1[\s\S]*Mời lái thử[\s\S]*CHỈ bằng MỘT khối JSON/);
+  assert.equal(b.call({op: 'videoWorker', secret, action: 'next'}).job, null, 'a task is taken once');
+  assert.equal(b.call({op: 'videoTaskGet', token: hani, id: q.taskId}).status, 'working');
+  const museJson = {page: {name: 'Sample Page', summary: 'Muse style', accessed: true, formats: ['POV'], hooks: ['Câu hỏi']},
+    trends: [{name: 'Trend A', what: 'x', fit: 9}], options: [{title: 'M1', concept: 'muse option', beats: ['a', 'b'], seconds: 200, effort: 'khó'}, {title: 'no concept'}],
+    sources: [{title: 'S', url: 'https://example.com/s'}, {url: 'javascript:alert(1)'}]};
+  assert.equal(b.call({op: 'videoWorker', secret, action: 'done', id: job.id, text: 'Here you go:\n```json\n' + JSON.stringify(museJson) + '\n```'}).status, 'done');
+  const done = b.call({op: 'videoTaskGet', token: hani, id: q.taskId});
+  assert.equal(done.status, 'done'); assert.equal(done.result.engine, 'muse');
+  const R = done.result.research;
+  assert.deepEqual([R.page.accessed, R.options.length, R.options[0].seconds, R.options[0].effort, R.trends[0].fit, R.sources.length], [true, 1, 90, 'khó', 5, 1]);
+  assert.equal(calls.length, n, 'Muse answer in JSON needs no API call');
+  assert.equal(b.call({op: 'videoWorker', secret, action: 'done', id: job.id, text: '{}'}).error, 'NOT_FOUND', 'answer accepted once');
+  // Prose answer → reshaped by a free model; failure → error status.
+  const q2 = b.call(ask), j2 = b.call({op: 'videoWorker', secret, action: 'next'}).job;
+  b.call({op: 'videoWorker', secret, action: 'done', id: j2.id, text: 'Page này hay làm POV...'});
+  assert.equal(b.call({op: 'videoTaskGet', token: hani, id: q2.taskId}).result.research.options[0].title, 'R');
+  const q3 = b.call(ask), j3 = b.call({op: 'videoWorker', secret, action: 'next'}).job;
+  b.call({op: 'videoWorker', secret, action: 'fail', id: j3.id, error: 'Muse is already responding'});
+  const e3 = b.call({op: 'videoTaskGet', token: hani, id: q3.taskId});
+  assert.equal(e3.status, 'error'); assert.match(e3.error, /^Muse: Muse is already responding/);
+  // Mac goes quiet: queued tasks expire after 2 minutes so the page can switch to Gemini; auto stops queueing.
+  const q4 = b.call(ask);
+  b.tick(4 * 60000);
+  assert.equal(b.call({op: 'videoTaskGet', token: hani, id: q4.taskId}).status, 'expired');
+  assert.equal(b.call(ask).engine, 'gemini');
+  assert.ok(calls.every((c) => !c.url.includes('openai.com')));
+  // Cancel removes the task.
+  b.call({op: 'videoWorker', secret, action: 'ping'});
+  const q5 = b.call(ask);
+  assert.equal(b.call({op: 'videoTaskGet', token: hani, id: q5.taskId, cancel: true}).status, 'cancelled');
+  assert.equal(b.call({op: 'videoTaskGet', token: hani, id: q5.taskId}).error, 'NOT_FOUND');
+  // Re-pairing replaces the old secret.
+  const second = b.call({op: 'videoWorkerPair', token: hani}).secret;
+  assert.equal(b.call({op: 'videoWorker', secret, action: 'ping'}).error, 'AUTH_REQUIRED');
+  assert.equal(b.call({op: 'videoWorker', secret: second, action: 'ping'}).pong, true);
+});
+
+test('video on Muse end to end: plan, segments (several at once), final merge and crew all go through the queue', () => {
+  const b = chatSetup(() => ({status: 500, body: {}}));
+  const hani = b.tokenFor('hani@example.com');
+  b.props.set('GEMINI_API_KEY', 'gm');
+  const {secret} = b.call({op: 'videoWorkerPair', token: hani});
+  b.call({op: 'videoWorker', secret, action: 'ping'});
+  const muse = (answer) => { const j = b.call({op: 'videoWorker', secret, action: 'next'}).job; b.call({op: 'videoWorker', secret, action: 'done', id: j.id, text: JSON.stringify(answer(j))}); return j; };
+  const result = (q) => b.call({op: 'videoTaskGet', token: hani, id: q.taskId}).result;
+  const qp = b.call({op: 'videoPlan', token: hani, request: 'Video 30 giây', context: 'PHƯƠNG ÁN ĐÃ CHỌN: M1'});
+  { const p = muse(() => ({title: "T", segments: [{role: "Hook", task: "h"}, {role: "Benefit", task: "b"}, {role: "CTA", task: "c"}]})).prompt; assert.match(p, /PHƯƠNG ÁN ĐÃ CHỌN: M1/); assert.match(p, /3–8 MẢNG/); }
+  const plan = result(qp);
+  assert.equal(plan.brief.segments.length, 3);
+  const qs = [0, 1, 2].map((i) => b.call({op: 'videoSegment', token: hani, jobId: plan.jobId, index: i}));
+  const taken = [0, 1, 2].map(() => b.call({op: 'videoWorker', secret, action: 'next'}).job);
+  assert.deepEqual(taken.map((j) => j.step), ['segment', 'segment', 'segment'], 'parallel slots can take all segments at once');
+  taken.forEach((j, i) => b.call({op: 'videoWorker', secret, action: 'done', id: j.id, text: JSON.stringify({scenes: [{type: 'bullets', heading: 'S' + i, lines: ['x']}], facts: []})}));
+  assert.deepEqual(qs.map((q) => result(q).scenes[0].heading), ['S0', 'S1', 'S2']);
+  const qf = b.call({op: 'videoFinal', token: hani, jobId: plan.jobId});
+  muse(() => ({title: 'Final', scenes: [{type: 'title', heading: 'A'}, {type: 'cta', heading: 'B', lines: ['予約']}], warnings: ['w']}));
+  const sb = result(qf).storyboard;
+  assert.deepEqual(sb.scenes.map((s) => s.heading), ['A', 'B']);
+  const answers = {
+    voice: {direction: 'ấm', lines: [{scene: 1, text: 'こんにちは', vi: 'xin chào', tip: 'chậm'}, {scene: 9, text: 'out of range'}]},
+    shots: {gear: 'điện thoại', shots: [{scene: 2, shot: 'xe', angle: 'thấp'}], broll: ['bánh xe']},
+    sound: {music: {mood: 'vui', bpm: 110, search: ['upbeat']}, cues: [{scene: 1, sfx: 'whoosh'}]},
+    post: {caption: 'Xin chào', hashtags: ['EV', '#試乗', 'two words'], cover: {title: 'Bìa'}},
+  };
+  const qc = Object.keys(answers).map((kind) => [kind, b.call({op: 'videoCrew', token: hani, kind, storyboard: sb, style: 'POV'})]);
+  qc.forEach(() => muse((j) => answers[j.prompt.match(/ĐẠO DIỄN GIỌNG ĐỌC/) ? 'voice' : j.prompt.match(/ĐẠO DIỄN HÌNH ẢNH/) ? 'shots' : j.prompt.match(/ÂM THANH/) ? 'sound' : 'post']));
+  const crew = Object.fromEntries(qc.map(([k, q]) => [k, result(q).result]));
+  assert.deepEqual(crew.voice.lines.map((l) => l.scene), [1]);
+  assert.equal(crew.shots.shots[0].angle, 'thấp');
+  assert.deepEqual([crew.sound.music.bpm, crew.sound.cues[0].sfx], ['110', 'whoosh']);
+  assert.deepEqual(crew.post.hashtags, ['#EV', '#試乗', '#twowords']);
+  assert.equal(b.call({op: 'videoCrew', token: hani, kind: 'evil', storyboard: sb}).error, 'BAD_REQUEST');
+  assert.ok(![...b.props.keys()].some((k) => k.startsWith('SSH_VID_v')), 'video job removed after the final merge');
+});
